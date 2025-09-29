@@ -2,10 +2,12 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+import requests
 
 # 入力と出力のパス
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-INPUT_JSON_PATH = os.path.join(ROOT_DIR, "00-I2v_ImageToVideo.json")
+input_url = "https://github.com/Zuntan03/EasyWan22/raw/refs/heads/main/EasyWan22/Workflow/00-I2v_ImageToVideo.json"
+
 OUTPUT_DIR = os.path.join(ROOT_DIR, "out")
 OUTPUT_JSON_PATH = os.path.join(OUTPUT_DIR, "model_loader_groups.json")
 
@@ -61,7 +63,10 @@ def rect_from_any(d: Dict[str, Any]) -> Optional[Tuple[float, float, float, floa
 
     return None
 
-def point_in_rect(px: float, py: float, rect: Tuple[float, float, float, float]) -> bool:
+
+def point_in_rect(
+    px: float, py: float, rect: Tuple[float, float, float, float]
+) -> bool:
     x, y, w, h = rect
     return (x <= px <= x + w) and (y <= py <= y + h)
 
@@ -167,31 +172,39 @@ def extract_model_loader_groups(data: Dict[str, Any]) -> List[Dict[str, Any]]:
         trigger_folder_name = [f.split(" ")[0].strip() for f in first_two]
         if len(trigger_folder_name) < 2 and title:
             trigger_folder_name = title.split(" ")[:2]
-        results.append({
-            "subgraph_id": subgraph_node_id_str,
-            "trigger_folder_name": trigger_folder_name,
-            # "group_bounds": {
-            #     "x": rect[0],
-            #     "y": rect[1],
-            #     "w": rect[2],
-            #     "h": rect[3],
-            # } if rect is not None else None,
-            "node_ids": contained_ids,
-            # "nodes": [id_to_node[nid] for nid in contained_ids if nid in id_to_node],
-        })
+        results.append(
+            {
+                "subgraph_id": subgraph_node_id_str,
+                "trigger_folder_name": trigger_folder_name,
+                # "group_bounds": {
+                #     "x": rect[0],
+                #     "y": rect[1],
+                #     "w": rect[2],
+                #     "h": rect[3],
+                # } if rect is not None else None,
+                "node_ids": contained_ids,
+                # "nodes": [id_to_node[nid] for nid in contained_ids if nid in id_to_node],
+            }
+        )
 
     return results
 
 
 def main() -> None:
-    data = json.loads(Path(INPUT_JSON_PATH).read_text(encoding="utf-8"))
+    res = requests.get(
+        input_url,timeout=10
+    )
+    data = res.json()
     results = extract_model_loader_groups(data)
     Path(OUTPUT_JSON_PATH).parent.mkdir(parents=True, exist_ok=True)
     with open(OUTPUT_JSON_PATH, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
-    trigger_folder_names = (", ".join(result["trigger_folder_name"]) for result in results)
-    Path("trigger_folder_names.txt").write_text("\n".join(trigger_folder_names), encoding="utf-8")
-
+    trigger_folder_names = (
+        ", ".join(result["trigger_folder_name"]) for result in results
+    )
+    Path("trigger_folder_names.txt").write_text(
+        "\n".join(trigger_folder_names), encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

@@ -42,14 +42,14 @@ ComfyUIで画像をバッチ処理するための便利ツールです。指定�
 ### 3. ワークフローの準備
 - ComfyUIで作成したワークフローを `base.json` として保存
 - `LoadImagesFromFolderKJ` ノードを使用していることを確認してください
+- サンプルを置いています。元データのworkflow.jsonをComfyUIで開いて確認してください。
 
 ## 🎯 使用方法
 
 ### 0. モデルローダーのグループ情報抽出
 ワークフローからモデルローダーグループの情報を抽出する場合：
-- 最新の`00-I2v_ImageToVideo.json` をrun_extract.batと同じフォルダにコピーする。
 - `run_extract.bat` をダブルクリックして実行
-- `00-I2v_ImageToVideo.json` からグループ情報を抽出し、`out/model_loader_groups.json` と `trigger_folder_names.txt` を生成します
+- `out/model_loader_groups.json` と `trigger_folder_names.txt` を生成します
 
 ### 1. 画像の準備
 - `input_dir` に処理したいPNG画像を配置
