@@ -7,10 +7,10 @@ import requests
 import remove_switches
 from typing import Dict, Any, List, Set
 
-COMFY = "http://127.0.0.1:8188"
 CLIENT_ID = str(uuid.uuid4())
 
 CONFIG = json.loads(Path("config.json").read_text(encoding="utf-8"))
+COMFY = CONFIG["comfyui_url"]
 WORKFLOW_JSON = CONFIG["workflow"]
 INPUT_DIR = CONFIG["input_dir"]
 # 置換ポイント：あなたのWFのノード/フィールド位置

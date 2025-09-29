@@ -18,12 +18,12 @@ ComfyUIで画像をバッチ処理するための便利ツールです。指定�
 
 - **Windows 10以上**
 - **Python 3.10以上**（インストールされていない場合は自動で案内されます）
-- **ComfyUI** が `http://127.0.0.1:8188` で起動していること
+- **ComfyUI** が 起動していること
 
 ## ⚙️ 初期設定
 
 ### 1. ComfyUIの準備
-- ComfyUIを起動し、`http://127.0.0.1:8188` でアクセスできる状態にしてください
+- ComfyUIを起動し、config.jsonのcomfyui_urlでアクセスできる状態にしてください
 - ワークフローを作成したら、右上の「Export (API)」からJSONファイルをエクスポートしてください
 
 ### 2. 設定ファイルの編集
@@ -31,11 +31,13 @@ ComfyUIで画像をバッチ処理するための便利ツールです。指定�
 
 ```json
 {
+  "comfyui_url": "http://127.0.0.1:8188",
   "input_dir": "C:\\Path\\To\\Input\\Images",
   "workflow": "base.json"
 }
 ```
 
+- `comfyui_url`: ComfyUIのURL
 - `input_dir`: 処理したい画像（PNG形式）を入れるフォルダ
 - `workflow`: ComfyUIからエクスポートしたJSONファイル名
 
@@ -74,10 +76,6 @@ portrait, face
 ```
 
 上記の場合、`realistic`または`photo`がパスに含まれる画像はリアリスティック系のモデルグループを使用し、それ以外の画像はアニメ系モデルグループを使用します。
-
-### 2. ComfyUIの起動確認
-- ComfyUIが `http://127.0.0.1:8188` で起動していることを確認
-- ワークフローが正しく読み込まれていることを確認
 
 ### 3. 実行
 - `run_loop.bat` をダブルクリックして実行
