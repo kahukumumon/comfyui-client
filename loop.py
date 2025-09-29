@@ -4,6 +4,12 @@ import json
 import uuid
 import time
 import requests
+import sys
+import os
+
+# カレントディレクトリをモジュール検索パスに追加
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 import remove_switches
 from typing import Dict, Any, List, Set
 
