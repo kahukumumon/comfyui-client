@@ -4,32 +4,51 @@ import json
 import uuid
 import time
 import requests
+import threading
+import logging
+import logging.handlers
 import remove_switches
-from typing import Dict, Any, List, Set
+from typing import Dict, Any, List, Set, Optional
 
-COMFY = "http://127.0.0.1:8188"
-CLIENT_ID = str(uuid.uuid4())
+# ロガーの設定（日次ローテーション、30日保存）
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
+
+# logsディレクトリの作成
+Path("logs").mkdir(exist_ok=True)
+
+# コンソールハンドラー（INFO以上）
+console_handler = logging.StreamHandler()
+console_handler.setLevel(logging.INFO)
+console_formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+console_handler.setFormatter(console_formatter)
+logger.addHandler(console_handler)
+
+# ファイルハンドラー（DEBUG以上、日次ローテーション、30日保存）
+file_handler = logging.handlers.TimedRotatingFileHandler(
+    'logs/loop.log',
+    when='midnight',
+    interval=1,
+    backupCount=30,
+    encoding='utf-8'
+)
+file_handler.setLevel(logging.DEBUG)
+file_formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+file_handler.setFormatter(file_formatter)
+logger.addHandler(file_handler)
 
 CONFIG = json.loads(Path("config.json").read_text(encoding="utf-8"))
 WORKFLOW_JSON = CONFIG["workflow"]
-INPUT_DIR = CONFIG["input_dir"]
-# 置換ポイント：あなたのWFのノード/フィールド位置
-LOAD_NODE_ID = "1100"  # LoadImage ノードID
+INPUT_DIR = Path(CONFIG["input_dir"])
+# ノード2: LoadImageノードのID
+LOAD_NODE_ID = "2"
 SAVE_PREFIX_POS = 0  # filename_prefix がある位置（配列index）
+
+logger.info(f"設定ファイル読み込み完了: ワークフロー={WORKFLOW_JSON}, 入力ディレクトリ={INPUT_DIR}")
+
+# ワークフローのロード
 wf = json.loads(Path(WORKFLOW_JSON).read_text(encoding="utf-8"))
-for idx, node in wf.items():
-    if (
-        node["class_type"] == "LoadImagesFromFolderKJ"
-        and node["_meta"]["title"] == "LoadImage"
-    ):
-        LOAD_NODE_ID = idx
-        break
-wf[LOAD_NODE_ID]["inputs"]["folder"] = INPUT_DIR
-# サブフォルダも探索できるよう既定を true に（存在すれば上書き）
-try:
-    wf[LOAD_NODE_ID]["inputs"]["include_subfolders"] = True
-except Exception:
-    pass
+logger.debug(f"ワークフローロード完了: ノード数={len(wf)}")
 
 # モデルローダーグループ（トリガー → ノードID群）を読み込み
 GROUPS_PATH = Path("out/model_loader_groups.json")
@@ -39,6 +58,107 @@ if GROUPS_PATH.exists():
         GROUPS = json.loads(GROUPS_PATH.read_text(encoding="utf-8"))
     except Exception:
         GROUPS = []
+
+
+class ServerWorker(threading.Thread):
+    """各ComfyUIサーバーのキュー状態を監視するワーカー"""
+    def __init__(self, server_id: str, url: str):
+        super().__init__()
+        self.server_id = server_id
+        self.url = url
+        self.client_id = str(uuid.uuid4())
+        # 初期値は大きく設定し、初回の応答で正しい値に更新されるようにする
+        self.queue_status = {"pending": 100, "running": 1}
+        self.stop_event = threading.Event()
+        logger.debug(f"[{self.server_id}] ServerWorker初期化: url={self.url}, client_id={self.client_id}")
+    
+    def run(self):
+        """1分ごとにキュー状態を更新"""
+        logger.debug(f"[{self.server_id}] ServerWorkerスレッド開始")
+        while not self.stop_event.is_set():
+            self.update_queue_status()
+            time.sleep(60)
+        logger.debug(f"[{self.server_id}] ServerWorkerスレッド終了")
+    
+    def update_queue_status(self):
+        """ComfyUIからキュー状態を取得して記録"""
+        try:
+            r = requests.get(f"{self.url}/queue", timeout=30)
+            data = r.json()
+            self.queue_status["pending"] = len(data.get("queue_pending", []))
+            self.queue_status["running"] = len(data.get("queue_running", []))
+            logger.debug(f"[{self.server_id}] キュー状態更新: pending={self.queue_status['pending']}, running={self.queue_status['running']}")
+        except Exception as e:
+            logger.error(f"[{self.server_id}] キュー状態取得エラー: {e}")
+
+
+class QueueMonitor:
+    """ServerWorkerのqueue_statusをスレッドセーフに管理"""
+    def __init__(self, workers: List[ServerWorker]):
+        self.workers = workers
+        self.lock = threading.Lock()
+        logger.debug(f"QueueMonitor初期化: 監視サーバー数={len(workers)}")
+    
+    def get_statuses(self) -> Dict[str, Dict[str, int]]:
+        """全サーバーのキュー状態を取得"""
+        with self.lock:
+            return {
+                w.server_id: w.queue_status.copy()
+                for w in self.workers
+            }
+    
+    def find_available_server(self) -> Optional[ServerWorker]:
+        """pending=0, running=1 のサーバーを見つける"""
+        with self.lock:
+            for w in self.workers:
+                if (
+                    w.queue_status["pending"] == 0 and
+                    w.queue_status["running"] <= 1
+                ):
+                    logger.debug(f"空きサーバー発見: {w.server_id}")
+                    return w
+            logger.debug("空きサーバーなし")
+            return None
+    
+    def submit_to_server(self, worker: ServerWorker, workflow: Dict) -> str:
+        """指定したサーバーにタスクを送信"""
+        payload = {"prompt": workflow, "client_id": worker.client_id}
+        r = requests.post(f"{worker.url}/prompt", json=payload, timeout=60)
+        r.raise_for_status()
+        prompt_id = r.json()["prompt_id"]
+        
+        # 送信後にキュー状態を更新
+        if worker.queue_status["running"] == 0:
+            worker.queue_status["running"] += 1
+        else:
+            worker.queue_status["pending"] += 1
+        
+        return prompt_id
+
+
+def collect_images(input_dir: Path) -> List[Path]:
+    """ディレクトリを再帰検索してpng/jpg/jpegファイルのリストを返す"""
+    image_paths = list(Path(input_dir).rglob("*.png"))
+    image_paths.extend(Path(input_dir).rglob("*.jpg"))
+    image_paths.extend(Path(input_dir).rglob("*.jpeg"))
+    sorted_paths = sorted(image_paths)
+    logger.debug(f"画像収集: 入力ディレクトリ={input_dir}, 画像数={len(sorted_paths)}")
+    return sorted_paths
+
+
+def move_to_old_folder(image_path: Path):
+    """画像を INPUT_DIR_old フォルダに移動（監視範囲外にするため）"""
+    # INPUT_DIRの親フォルダに {INPUT_DIR.name}_old フォルダを作成
+    old_root = INPUT_DIR.parent / f"{INPUT_DIR.name}_old"
+    old_root.mkdir(parents=True, exist_ok=True)
+
+    # INPUT_DIRからの相対パスを取得して、old_root配下で同じ構造を維持
+    relative_path = image_path.relative_to(INPUT_DIR)
+    dest_path = old_root / relative_path
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+
+    image_path.rename(dest_path)
+    logger.info(f"画像移動: {image_path} -> {dest_path}")
 
 
 def _path_contains_any_keyword(path: Path, keywords: List[str]) -> bool:
@@ -102,6 +222,32 @@ def _drop_all_references(graph: Dict[str, Any], target_node_id: str) -> None:
                     new_list.append(inner)
                 if changed:
                     inputs[key] = new_list
+
+
+def upload_image_to_comfy(server_url: str, image_path: Path) -> str:
+    """指定したサーバーに画像をアップロードしてファイル名を返す"""
+    url = f"{server_url}/api/upload/image"
+    logger.debug(f"画像アップロード開始: 画像={image_path}, サーバー={server_url}")
+    
+    # ファイル拡張子に応じたContent-Typeを設定
+    content_type = "image/png"
+    if image_path.suffix.lower() in [".jpg", ".jpeg"]:
+        content_type = "image/jpeg"
+    
+    try:
+        with open(image_path, "rb") as f:
+            files = {"image": (image_path.name, f, content_type)}
+            data = {"type": "input"}
+            r = requests.post(url, files=files, data=data, timeout=60)
+            r.raise_for_status()
+        
+        response_data = r.json()
+        filename = response_data.get("name", image_path.name)
+        logger.debug(f"画像アップロード成功: {image_path} -> {filename}")
+        return filename
+    except Exception as e:
+        logger.error(f"画像アップロード失敗: 画像={image_path}, エラー={e}")
+        raise
 
 
 def bypass_nodes(graph: Dict[str, Any], node_ids_to_skip: Set[str]) -> Dict[str, Any]:
@@ -168,54 +314,112 @@ def bypass_nodes(graph: Dict[str, Any], node_ids_to_skip: Set[str]) -> Dict[str,
     return new_graph
 
 
-def build_workflow(idx: int, path_for_decision: Path):
-    wf[LOAD_NODE_ID]["inputs"]["start_index"] = idx
+def build_workflow(image_path: Path, path_for_decision: Path):
+    """アップロードした画像のパスをノード2に設定したワークフローを構築"""
+    logger.debug(f"ワークフロー構築開始: 画像={image_path}, パス={path_for_decision}")
+    # ワークフローのコピーを作成
+    graph = json.loads(json.dumps(wf))
+    
+    # ノード2が存在する場合、画像名を設定
+    if LOAD_NODE_ID in graph:
+        graph[LOAD_NODE_ID]["inputs"]["image"] = str(image_path)
+    else:
+        # ノード2が存在しない場合は動的に追加
+        graph[LOAD_NODE_ID] = {
+            "inputs": {
+                "image": str(image_path)
+            },
+            "class_type": "LoadImage",
+            "_meta": {
+                "title": "LoadImage"
+            }
+        }
+        logger.debug(f"ノード{LOAD_NODE_ID}を動的に追加")
+    
     # パスに応じてスキップ対象ノードを決定し、グラフに反映
     skip_ids = collect_skip_node_ids_for_path(path_for_decision) if GROUPS else set()
-    graph = wf
     if skip_ids:
+        logger.debug(f"スキップノードID: {skip_ids}")
         graph = bypass_nodes(graph, skip_ids)
+    
     # 最後に Switch ノードの除去最適化
-    return remove_switches.remove_switch_nodes(graph)
-
-
-def submit(idx: int, path_for_decision: Path):
-    payload = {"prompt": build_workflow(idx, path_for_decision), "client_id": CLIENT_ID}
-    r = requests.post(f"{COMFY}/prompt", json=payload, timeout=60)
-    r.raise_for_status()
-    print(f"[queued] index={idx} file={path_for_decision} prompt_id={r.json()['prompt_id']}")
-
-
-def get_queue_status():
-    r = requests.get(f"{COMFY}/queue", timeout=30)
-    r.raise_for_status()
-    return r.json()
+    result = remove_switches.remove_switch_nodes(graph)
+    logger.debug(f"ワークフロー構築完了: ノード数={len(result)}")
+    return result
 
 
 def main_loop():
-    # 入力PNGを再帰列挙し、順番に空き時のみ投入
-    input_paths = list(Path(INPUT_DIR).rglob("*.png"))
-    i = 0
-    while i < len(input_paths):
-        try:
-            q = get_queue_status()
-        except requests.RequestException as e:
-            print(f"[queue check error] {e}")
-            time.sleep(10)
-            continue
-
-        pending = 0
-        try:
-            # ComfyUI /queue の想定レスポンスに準拠
-            pending = len(q.get("queue_pending", []))
-        except (TypeError, ValueError, KeyError):
-            pending = 0
-
-        if pending == 0:
-            submit(i, input_paths[i])
-            # 次の投入まで10秒待機（完了監視はしない）
-            i += 1
-        time.sleep(10)
+    logger.info("=" * 50)
+    logger.info("メインループ開始")
+    logger.info(f"サーバー数: {len(CONFIG['servers'])}")
+    
+    # ServerWorkerの初期化
+    servers = [
+        ServerWorker(srv["id"], srv["url"])
+        for srv in CONFIG["servers"]
+    ]
+    
+    # 全ワーカースレッドを開始
+    for worker in servers:
+        worker.start()
+    
+    monitor = QueueMonitor(servers)
+    logger.info("全ワーカースレッド開始")
+    
+    # メインループ
+    loop_count = 0
+    while True:
+        loop_count += 1
+        logger.info(f"=== ループ {loop_count} 開始 ===")
+        
+        # 毎回画像検索
+        image_paths = collect_images(INPUT_DIR)
+        
+        # 画像が0なら終了
+        if not image_paths:
+            logger.info("画像なし、ループ終了")
+            break
+        
+        logger.info(f"処理対象画像数: {len(image_paths)}")
+        
+        # 各画像を処理
+        for idx, image_path in enumerate(image_paths, 1):
+            logger.info(f"画像処理開始 [{idx}/{len(image_paths)}]: {image_path}")
+            
+            # loop回タスクを送信
+            for loop_idx in range(CONFIG["loop"]):
+                logger.debug(f"送信ループ {loop_idx + 1}/{CONFIG['loop']}")
+                
+                # 空きサーバーを探す
+                while True:
+                    available_server = monitor.find_available_server()
+                    if available_server:
+                        break
+                    logger.debug("サーバー処理中、1分待機")
+                    time.sleep(60)
+                
+                # 画像をアップロードしてタスク送信
+                uploaded_filename = upload_image_to_comfy(available_server.url, image_path)
+                workflow = build_workflow(uploaded_filename, image_path)
+                
+                try:
+                    prompt_id = monitor.submit_to_server(available_server, workflow)
+                    logger.info(f"[{available_server.server_id}] タスク送信成功: {image_path.name} -> prompt_id={prompt_id}")
+                except Exception as e:
+                    logger.error(f"[{available_server.server_id}] タスク送信失敗: {e}")
+                    raise
+            
+            # loop回終わったら画像を移動
+            move_to_old_folder(image_path)
+    
+    # 終了処理
+    logger.info("ワーカー停止中...")
+    for worker in servers:
+        worker.stop_event.set()
+        worker.join()
+    logger.info("全ワーカー停止完了")
+    logger.info("メインループ終了")
+    logger.info("=" * 50)
 
 
 if __name__ == "__main__":
