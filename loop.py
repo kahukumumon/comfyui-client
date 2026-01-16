@@ -1,6 +1,7 @@
 # pip install watchdog requests
 from pathlib import Path
 import json
+import random
 import uuid
 import time
 import requests
@@ -9,6 +10,10 @@ import logging
 import logging.handlers
 import remove_switches
 from typing import Dict, Any, List, Set, Optional
+
+# DEBUGモード: Trueならapi-prompt_payload.jsonをそのまま送信（テスト用）
+DEBUG = False
+
 
 # ロガーの設定（日次ローテーション、30日保存）
 logger = logging.getLogger(__name__)
@@ -49,6 +54,31 @@ logger.info(f"設定ファイル読み込み完了: ワークフロー={WORKFLOW
 # ワークフローのロード
 wf = json.loads(Path(WORKFLOW_JSON).read_text(encoding="utf-8"))
 logger.debug(f"ワークフローロード完了: ノード数={len(wf)}")
+
+# extra_pnginfo.json のロード
+EXTRA_PNGINFO = {}
+try:
+    with open("extra_pnginfo.json", "r", encoding="utf-8") as f:
+        EXTRA_PNGINFO = json.load(f)
+    logger.debug("extra_pnginfo.json ロード完了")
+except FileNotFoundError:
+    logger.warning("extra_pnginfo.json が見つかりません。extra_data なしで送信します。")
+except Exception as e:
+    logger.warning("extra_pnginfo.json ロードエラー: %s", e)
+
+# DEBUG用: api-prompt_payload.jsonのロード
+DEBUG_PAYLOAD = None
+if DEBUG:
+    try:
+        with open("api-prompt_payload.json", "r", encoding="utf-8") as f:
+            DEBUG_PAYLOAD = json.load(f)
+        logger.debug("api-prompt_payload.json ロード完了（DEBUGモード）")
+    except FileNotFoundError:
+        logger.warning("api-prompt_payload.json が見つかりません。DEBUGモードを無効化します。")
+        DEBUG = False
+    except Exception as e:
+        logger.warning("api-prompt_payload.json ロードエラー: %s", e)
+        DEBUG = False
 
 # モデルローダーグループ（トリガー → ノードID群）を読み込み
 GROUPS_PATH = Path("out/model_loader_groups.json")
@@ -122,7 +152,22 @@ class QueueMonitor:
     
     def submit_to_server(self, worker: ServerWorker, workflow: Dict) -> str:
         """指定したサーバーにタスクを送信"""
-        payload = {"prompt": workflow, "client_id": worker.client_id}
+        # DEBUGモードならapi-prompt_payload.jsonをそのまま送信
+        if DEBUG and DEBUG_PAYLOAD:
+            payload = DEBUG_PAYLOAD.copy()
+            # client_idはサーバー固有のものを設定
+            payload["client_id"] = worker.client_id
+            logger.debug("[DEBUG] api-prompt_payload.json をそのまま送信")
+        else:
+            payload = {
+                "prompt": workflow,
+                "client_id": worker.client_id
+            }
+            # extra_pnginfo がある場合は extra_data を追加
+            if EXTRA_PNGINFO:
+                payload["extra_data"] = {
+                    "extra_pnginfo": EXTRA_PNGINFO
+                }
         r = requests.post(f"{worker.url}/prompt", json=payload, timeout=60)
         r.raise_for_status()
         prompt_id = r.json()["prompt_id"]
@@ -157,8 +202,12 @@ def move_to_old_folder(image_path: Path):
     dest_path = old_root / relative_path
     dest_path.parent.mkdir(parents=True, exist_ok=True)
 
-    image_path.rename(dest_path)
-    logger.info(f"画像移動: {image_path} -> {dest_path}")
+    try:
+        image_path.rename(dest_path)
+        logger.info(f"画像移動: {image_path} -> {dest_path}")
+    except Exception as e:
+        logger.error(f"画像移動失敗（エラー出力後停止）: {image_path} -> {dest_path}, エラー: {e}")
+        raise
 
 
 def _path_contains_any_keyword(path: Path, keywords: List[str]) -> bool:
@@ -319,7 +368,7 @@ def build_workflow(image_path: Path, path_for_decision: Path):
     logger.debug(f"ワークフロー構築開始: 画像={image_path}, パス={path_for_decision}")
     # ワークフローのコピーを作成
     graph = json.loads(json.dumps(wf))
-    
+    graph["3"]["inputs"]["seed"] = random.randint(0, 4294967295)
     # ノード2が存在する場合、画像名を設定
     if LOAD_NODE_ID in graph:
         graph[LOAD_NODE_ID]["inputs"]["image"] = str(image_path)
@@ -387,9 +436,12 @@ def main_loop():
             logger.info(f"画像処理開始 [{idx}/{len(image_paths)}]: {image_path}")
             
             # loop回タスクを送信
-            for loop_idx in range(CONFIG["loop"]):
-                logger.debug(f"送信ループ {loop_idx + 1}/{CONFIG['loop']}")
-                
+            success_count = 0
+            loop_idx = 0
+            while success_count < CONFIG["loop"]:
+                loop_idx += 1
+                logger.debug(f"送信ループ {loop_idx} (成功: {success_count}/{CONFIG['loop']})")
+
                 # 空きサーバーを探す
                 while True:
                     available_server = monitor.find_available_server()
@@ -397,17 +449,17 @@ def main_loop():
                         break
                     logger.debug("サーバー処理中、1分待機")
                     time.sleep(60)
-                
+
                 # 画像をアップロードしてタスク送信
-                uploaded_filename = upload_image_to_comfy(available_server.url, image_path)
-                workflow = build_workflow(uploaded_filename, image_path)
-                
                 try:
+                    uploaded_filename = upload_image_to_comfy(available_server.url, image_path)
+                    workflow = build_workflow(uploaded_filename, image_path)
                     prompt_id = monitor.submit_to_server(available_server, workflow)
                     logger.info(f"[{available_server.server_id}] タスク送信成功: {image_path.name} -> prompt_id={prompt_id}")
+                    success_count += 1
                 except Exception as e:
-                    logger.error(f"[{available_server.server_id}] タスク送信失敗: {e}")
-                    raise
+                    logger.error(f"[{available_server.server_id}] タスク送信失敗（リトライ）: {e}")
+                    
             
             # loop回終わったら画像を移動
             move_to_old_folder(image_path)
