@@ -1,297 +1,551 @@
-# ComfyUI 分散処理システム設計
+# ComfyUI 分散処理システム機能仕様書
 
-## 概要
-4台のComfyUIサーバーを使用して、ローカルの画像を並列処理するシステム。
+## 1. システム概要
 
-## アーキテクチャ
+### 1.1 アーキテクチャ
+本システムは以下の2つの独立したコンポーネントで構成されるイベント駆動アーキテクチャ:
 
-### コンポーネント
-1. **Main Coordinator**: メインループ制御
-2. **Server Workers**: 各ComfyUIサーバーごとのワーカースレッド
-3. **Image Manager**: 画像の検索・移動管理
+- **ComfyUI Coordinator**: 登録されたComfyUIサーバーにプロンプトを送信（HTTP APIのみ）
+- **Vast.ai Manager**: Vast.aiインスタンスのライフサイクル管理（起動〜ComfyUIセットアップ〜終了）
 
-## データフロー
+コンポーネント間はイベントバスで疎結合に通信。
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      Main Coordinator                         │
-│  - 画像ディレクトリの再帰検索 (png, jpeg)                     │
-│  - 各ServerWorkerのqueue_statusを参照                         │
-│  - タスク配分・移動管理                                       │
-└─────────────────────────────────────────────────────────────┘
-       ▲        ▲        ▲        ▲
-       │        │        │        │  queue_status参照
-       │        │        │        │
-┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐
-│Server Wkr│ │Server Wkr│ │Server Wkr│ │Server Wkr│
-│Server 1  │ │Server 2  │ │Server 3  │ │Server 4  │
-│- 定期的に │ │- 定期的に │ │- 定期的に │ │- 定期的に │
-│  /api/   │ │  /api/   │ │  /api/   │ │  /api/   │
-│  queue   │ │  queue   │ │  queue   │ │  queue   │
-└────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘
-     │            │            │            │
-     ▼            ▼            ▼            ▼
-ComfyUI:8080  ComfyUI:8081  ComfyUI:8082  ComfyUI:8083
-```
+### 1.2 目的
+複数のComfyUIサーバー（ローカル＋Vast.ai）を使用してローカルの画像を並列処理し、処理効率を向上させるデスクトップアプリケーション。
 
-## メイン処理フロー
+### 1.3 対象ユーザー
+- ComfyUIを使用する画像処理者
+- 複数のComfyUIサーバーを運用しているユーザー
+- 画像のバッチ処理を必要とするユーザー
 
-### 1. 画像検索フェーズ
-```python
-input_paths = list(Path(INPUT_DIR).rglob("*.png"))
-input_paths.extend(Path(INPUT_DIR).rglob("*.jpg"))
-input_paths.extend(Path(INPUT_DIR).rglob("*.jpeg"))
-```
+### 1.4 前提条件
+- Node.jsがインストールされている
+- 少なくとも1台のComfyUIサーバーが稼働している
+- 処理対象の画像ファイルがローカルに存在する
 
-### 2. 画像処理フェーズ
-各画像について `loop` 回繰り返す:
+---
 
-#### 2.1 キュー状態の監視
-- 各サーバーのワーカースレッドが1分ごとに `/api/queue` を発行
-- スレッドセーフな共有変数で状態を管理
+## 2. 機能要件
 
-```python
-# 共有状態
-queue_status = {
-    "server1": {"pending": 0, "running": 0},
-    "server2": {"pending": 0, "running": 0},
-    "server3": {"pending": 0, "running": 0},
-    "server4": {"pending": 0, "running": 0},
-}
-```
+### 2.1 コア機能
 
-#### 2.2 タスク送信判定
-条件: **キューが実行中の1つのみの時**
+#### 2.1.1 画像処理機能
+- **機能ID**: F001
+- **説明**: 指定したディレクトリの画像をComfyUIサーバーで処理する
+- **要件**:
+  - 画像ファイルを再帰的に検索する
+  - 対応形式: PNG, JPG, JPEG
+  - 各画像を指定回数（loop回数）処理する
+  - 処理完了後に画像を別ディレクトリに移動する
+  - 全画像処理完了後、全サーバーのrunning=0を待機
+  - アップスケールコマンドを実行
+  - 処理完了イベントを発行
 
-```python
-can_submit = (
-    status["pending"] == 0 and
-    status["running"] == 1
-)
-```
+#### 2.1.2 マルチサーバー分散処理
+- **機能ID**: F002
+- **説明**: 複数のComfyUIサーバーにタスクを分散配分する
+- **要件**:
+  - 各サーバーのキュー状態をリアルタイムに監視する
+  - 空きサーバー（pending=0, running<=1）にタスクを割り当てる
+  - サーバーごとのクライアントIDを管理する
+  - タスクの送信結果をログに記録する
+  - Vast.aiインスタンスはイベントで追加・削除
 
-#### 2.3 全サーバーの空き判定
-```python
-def check_all_servers_available():
-    return all(
-        s["pending"] == 0 and s["running"] == 1
-        for s in queue_status.values()
-    )
-```
+#### 2.1.3 ワークフロー管理
+- **機能ID**: F003
+- **説明**: ComfyUIのワークフローJSONを動的に構築・最適化する
+- **要件**:
+  - 画像ファイル名をワークフローに反映する
+  - 乱数シードを生成して設定する
+  - Switchノードをバイパス・削除して最適化する
+  - 画像パスに応じて特定ノードをスキップする
 
-空きがなければ1分待機:
-```python
-while not check_all_servers_available():
-    time.sleep(60)
-```
+#### 2.1.4 Vast.aiインスタンス管理
+- **機能ID**: F004
+- **説明**: Vast.aiインスタンスのライフサイクルを管理する
+- **要件**:
+  - ユーザーが手動でインスタンスを起動
+  - SSH接続、初期設定、ComfyUIセットアップを自動実行
+  - ComfyUI準備完了イベントを発行
+  - 処理完了イベント受信時、SFTPでファイルダウンロード
+  - ComfyUI停止、終了コマンド実行、インスタンス破棄
 
-### 3. 画像移動フェーズ
-`loop` 回タスクを送信したら、画像を `_old` サフィックス付きのフォルダに移動:
+### 2.2 管理機能
 
-```python
-def move_to_old_folder(image_path: Path):
-    parent = image_path.parent
-    old_folder = parent.parent / f"{parent.name}_old"
-    old_folder.mkdir(parents=True, exist_ok=True)
-    image_path.rename(old_folder / image_path.name)
-```
+#### 2.2.1 設定管理
+- **機能ID**: F004
+- **説明**: システム設定を管理・保存する
+- **設定項目**:
+  - 入力ディレクトリパス
+  - ワークフローファイルパス
+  - ループ回数（各画像の処理回数）
+  - サーバーリスト（IDとURL）
+- **要件**:
+  - 設定をファイルに保存・読み込み可能
+  - 設定のバリデーションを行う
 
-## マルチスレッド設計
+#### 2.2.2 ログ機能
+- **機能ID**: F005
+- **説明**: 処理状況をログとして記録する
+- **要件**:
+  - ログをファイルに保存する
+  - ログを日次ローテーションする（30日保存）
+  - ログレベルを設定可能（DEBUG, INFO, WARNING, ERROR）
+  - GUIでログを確認可能
 
-### ServerWorker クラス
-```python
-class ServerWorker(threading.Thread):
-    """各ComfyUIサーバーのキュー状態を監視するワーカー"""
-    def __init__(self, server_id, url):
-        self.server_id = server_id
-        self.url = url
-        self.client_id = str(uuid.uuid4())
-        self.queue_status = {"pending": 0, "running": 0}
-        self.stop_event = threading.Event()
-    
-    def run(self):
-        """1分ごとにキュー状態を更新"""
-        while not self.stop_event.is_set():
-            self.update_queue_status()
-            time.sleep(60)
-    
-    def update_queue_status(self):
-        """ComfyUIからキュー状態を取得して記録"""
-        try:
-            r = requests.get(f"{self.url}/queue", timeout=30)
-            data = r.json()
-            self.queue_status["pending"] = len(data.get("queue_pending", []))
-            self.queue_status["running"] = len(data.get("queue_running", []))
-        except Exception as e:
-            print(f"[{self.server_id}] queue check error: {e}")
-```
+#### 2.2.3 進捗監視
+- **機能ID**: F006
+- **説明**: 処理の進捗状況をリアルタイムに表示する
+- **要件**:
+  - 各サーバーのステータスを表示する（待機中/処理中）
+  - キューの状態を表示する（pending/running数）
+  - 処理済み画像数を表示する
+  - 現在処理中の画像を表示する
 
-### 共有状態管理
-```python
-import threading
+### 2.3 ユーザーインターフェース機能
 
-class QueueMonitor:
-    """ServerWorkerのqueue_statusをスレッドセーフに管理"""
-    def __init__(self, workers: List[ServerWorker]):
-        self.workers = workers
-        self.lock = threading.Lock()
-    
-    def get_statuses(self) -> Dict[str, Dict[str, int]]:
-        """全サーバーのキュー状態を取得"""
-        with self.lock:
-            return {
-                w.server_id: w.queue_status.copy()
-                for w in self.workers
-            }
-    
-    def find_available_server(self) -> Optional[ServerWorker]:
-        """pending=0, running=1 のサーバーを見つける"""
-        with self.lock:
-            for w in self.workers:
-                if (
-                    w.queue_status["pending"] == 0 and
-                    w.queue_status["running"] == 1
-                ):
-                    return w
-            return None
-    
-    def all_servers_empty(self) -> bool:
-        """全サーバーが pending=0, running=0 か確認"""
-        with self.lock:
-            return all(
-                w.queue_status["pending"] == 0 and
-                w.queue_status["running"] == 0
-                for w in self.workers
-            )
-    
-    def submit_to_server(self, worker: ServerWorker, workflow: Dict) -> str:
-        """指定したサーバーにタスクを送信"""
-        payload = {"prompt": workflow, "client_id": worker.client_id}
-        r = requests.post(f"{worker.url}/prompt", json=payload, timeout=60)
-        r.raise_for_status()
-        return r.json()["prompt_id"]
-```
+#### 2.3.1 GUI設定パネル
+- **機能ID**: F007
+- **説明**: 設定項目をGUIで編集・保存する
+- **要件**:
+  - 入力ディレクトリをテキストボックスで設定
+  - ワークフローファイルをテキストボックスで設定
+  - ループ回数を数値入力で設定（最小値: 1）
+  - サーバー設定の追加・削除・編集
+  - 設定保存ボタン
 
-## メインループ擬似コード
+#### 2.3.2 ステータス表示パネル
+- **機能ID**: F008
+- **説明**: システムの状態を表示する
+- **要件**:
+  - 各サーバーの接続状態を表示
+  - 各サーバーのキュー状態（pending/running）を表示
+  - 処理済み画像数を表示
+  - 総処理数を表示
 
-```python
-def main_loop():
-    # 初期化
-    servers = [
-        ServerWorker("server1", "http://127.0.0.1:8080"),
-        ServerWorker("server2", "http://127.0.0.1:8081"),
-        ServerWorker("server3", "http://127.0.0.1:8082"),
-        ServerWorker("server4", "http://127.0.0.1:8083"),
-    ]
-    
-    for worker in servers:
-        worker.start()
-    
-    monitor = QueueMonitor(servers)
-    
-    # メインループ
-    while True:
-        # 毎回画像検索
-        image_paths = collect_images(INPUT_DIR)
-        
-        # 画像が0なら終了
-        if not image_paths:
-            break
-        
-        # 各画像を処理
-        for image_path in image_paths:
-            # loop回タスクを送信
-            for _ in range(CONFIG["loop"]):
-                # 空きサーバーを探す
-                while True:
-                    available_server = monitor.find_available_server()
-                    if available_server:
-                        break
-                    
-                    # 全サーバーがいっぱいなら1分待機
-                    if monitor.all_servers_empty():
-                        time.sleep(60)
-                    else:
-                        # 少し待って再チェック
-                        time.sleep(5)
-                
-            # 画像をアップロードしてタスク送信
-            uploaded_filename = upload_image_to_comfy(available_server.url, image_path)
-            workflow = build_workflow(uploaded_filename, image_path)
-            prompt_id = monitor.submit_to_server(available_server, workflow)
-            print(f"[{available_server.server_id}] queued {image_path} -> {prompt_id}")
-            
-            # loop回終わったら画像を移動
-            move_to_old_folder(image_path)
-    
-    # 終了処理
-    for worker in servers:
-        worker.stop_event.set()
-        worker.join()
-```
+#### 2.3.3 コントロールパネル
+- **機能ID**: F009
+- **説明**: 処理の開始・停止を制御する
+- **要件**:
+  - 処理開始ボタン
+  - 処理停止ボタン
+  - ボタンの有効/無効状態の制御
 
-## 画像アップロード関数
+---
 
-```python
-def upload_image_to_comfy(server_url: str, image_path: Path) -> str:
-    """指定したサーバーに画像をアップロードしてファイル名を返す"""
-    url = f"{server_url}/upload/image"
-    
-    with open(image_path, "rb") as f:
-        files = {"image": (image_path.name, f, "image/png")}
-        data = {"type": "input"}
-        r = requests.post(url, files=files, data=data, timeout=60)
-        r.raise_for_status()
-    
-    response_data = r.json()
-    return response_data.get("name", image_path.name)
-```
+## 3. 非機能要件
 
-## 設定ファイル (config.json)
+### 3.1 性能要件
+- 画像検索: 1000枚以下の場合、5秒以内に完了
+- タスク送信: 1リクエストあたり5秒以内に応答
+- キュー状態更新: 1分間隔で更新
+- GUIレスポンス: ユーザー操作に対し500ms以内に反応
 
+### 3.2 信頼性要件
+- 処理中にアプリがクラッシュしても、再起動後に処理を再開可能
+- 通信エラー発生時に3回まで自動リトライ
+- ログファイルの破損に耐えられる設計
+
+### 3.3 セキュリティ要件
+- IPC通信はpreloadスクリプト経由でのみ実行
+- ユーザー入力のパスを正規化し、ディレクトリトラバーサルを防止
+- 設定ファイルのアクセス権限を適切に設定
+
+### 3.4 可用性要件
+- 24時間連続稼働可能
+- メモリ使用量: 1GB以下
+- CPU使用率: アイドル時5%以下
+
+### 3.5 ユーザビリティ要件
+- 直感的なGUIデザイン
+- エラーメッセージは日本語で表示
+- 操作ガイドを提供
+
+---
+
+## 4. データ要件
+
+### 4.1 入力データ
+
+#### 4.1.1 設定ファイル (config.json)
 ```json
 {
-    "input_dir": "C:\\Users\\mixit\\Pictures\\consignment\\kiyoさん用\\９\\0828\\general",
-    "workflow": "I2V_same_img2.json",
-    "loop": 7,
-    "servers": [
-        {"id": "server1", "url": "http://127.0.0.1:8080"},
-        {"id": "server2", "url": "http://127.0.0.1:8081"},
-        {"id": "server3", "url": "http://127.0.0.1:8082"},
-        {"id": "server4", "url": "http://127.0.0.1:8083"}
-    ]
+  "input_dir": "string",  // 入力ディレクトリの絶対パス
+  "workflow": "string",   // ワークフローファイルの絶対パス
+  "loop": number,         // 各画像の処理回数
+  "servers": [            // サーバー設定リスト
+    {
+      "id": "string",     // サーバー識別子
+      "url": "string"     // ComfyUIサーバーのURL
+    }
+  ]
 }
 ```
 
-### 画像検索関数
+#### 4.1.2 ワークフローファイル
+- 形式: JSON
+- 構造: ComfyUIワークフローの標準形式
+- 必須要素: ノードID、クラス型、入力パラメータ
 
-```python
-def collect_images(input_dir: Path) -> List[Path]:
-    """ディレクトリを再帰検索してpng/jpg/jpegファイルのリストを返す"""
-    image_paths = list(Path(input_dir).rglob("*.png"))
-    image_paths.extend(Path(input_dir).rglob("*.jpg"))
-    image_paths.extend(Path(input_dir).rglob("*.jpeg"))
-    return sorted(image_paths)
+#### 4.1.3 extra_pnginfo.json (オプション)
+- 形式: JSON
+- 用途: ワークフローの追加情報
+
+#### 4.1.4 model_loader_groups.json (オプション)
+- 形式: JSON
+- 用途: トリガーフォルダ名とノードIDのマッピング
+
+### 4.2 出力データ
+
+#### 4.2.1 処理済み画像
+- 保存場所: `{入力ディレクトリ}_old`
+- 構造: 元のディレクトリ構造を維持
+
+#### 4.2.2 ログファイル
+- 保存場所: `{ユーザーデータディレクトリ}/logs/`
+- 形式: `loop-YYYY-MM-DD.log`
+- 保存期間: 30日
+- 内容: タイムスタンプ、ログレベル、メッセージ
+
+#### 4.2.3 ComfyUIサーバーへのAPIリクエスト
+- エンドポイント: `/api/upload/image`, `/prompt`, `/queue`
+- 形式: JSON / Multipart Form Data
+
+---
+
+## 5. インターフェース仕様
+
+### 5.1 GUIレイアウト
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│                    ComfyUI 分散処理システム                   │
+├──────────────────────────────────────────────────────────────┤
+│  ┌─────────────────┐  ┌─────────────────┐                   │
+│  │   設定パネル    │  │  ステータス      │                   │
+│  │                │  │  パネル         │                   │
+│  │  入力ディレクトリ:│  │  Server1:      │                   │
+│  │  [____________] │  │  状態: 実行中  │                   │
+│  │                │  │  キュー: 0/1   │                   │
+│  │  ワークフロー:   │  │                │                   │
+│  │  [____________] │  │  Server2:      │                   │
+│  │                │  │  状態: 待機中  │                   │
+│  │  ループ回数:     │  │  キュー: 0/0   │                   │
+│  │  [_____]        │  │                │                   │
+│  │                │  │  処理済み: 12   │                   │
+│  │  サーバー設定:   │  │  総数: 50      │                   │
+│  │  + [追加]       │  └─────────────────┘                   │
+│  │  Server1:       │                                       │
+│  │  [id] [url] [x] │  ┌─────────────────┐                   │
+│  │  Server2:       │  │    ログパネル    │                   │
+│  │  [id] [url] [x] │  │                │                   │
+│  │                │  │  [ログ出力...]   │                   │
+│  │  [設定保存]     │  └─────────────────┘                   │
+│  └─────────────────┘                                       │
+│                                                            │
+│              [       処理開始       ] [     停止     ]      │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-## エラーハンドリング
+### 5.2 API仕様 (ComfyUIサーバー)
 
-- 通信エラー時は再試行（最大3回）
-- 画像移動失敗時はログ出力して継続
-- 各ワーカースレッドの例外はキャッチしてログ出力
+#### 5.2.1 キュー状態取得
+- エンドポイント: `GET /queue`
+- レスポンス:
+```json
+{
+  "queue_running": [],    // 実行中のタスク
+  "queue_pending": []     // 待機中のタスク
+}
+```
 
-## テスト計画
+#### 5.2.2 画像アップロード
+- エンドポイント: `POST /api/upload/image`
+- Content-Type: `multipart/form-data`
+- パラメータ:
+  - `image`: 画像ファイル
+  - `type`: `"input"`
+- レスポンス:
+```json
+{
+  "name": "filename.png"
+}
+```
 
-1. **単体テスト**
-   - `ServerWorker` クラスのキュー状態更新
-   - `QueueMonitor` のスレッドセーフ動作
-   - 画像検索・移動関数
+#### 5.2.3 プロンプト送信
+- エンドポイント: `POST /prompt`
+- Content-Type: `application/json`
+- リクエスト:
+```json
+{
+  "prompt": {},           // ワークフローJSON
+  "client_id": "uuid",    // クライアントID
+  "extra_data": {         // オプション
+    "extra_pnginfo": {}
+  }
+}
+```
+- レスポンス:
+```json
+{
+  "prompt_id": "uuid"
+}
+```
 
-2. **統合テスト**
-   - シングルサーバーでの基本的な処理フロー
-   - マルチサーバーでのタスク配分
-   - 空き待機の挙動
+### 5.3 IPC通信仕様
 
-3. **負荷テスト**
-   - 複数の同時接続
-   - 大量の画像処理
+#### 5.3.1 Renderer → Main
+
+| コマンド | パラメータ | レスポンス |
+|---------|-----------|-----------|
+| `get-config` | なし | `Config` オブジェクト |
+| `save-config` | `Config` オブジェクト | `{ success: boolean }` |
+| `start-processing` | なし | `{ success: boolean, error?: string }` |
+| `stop-processing` | なし | `{ success: boolean, error?: string }` |
+
+#### 5.3.2 Main → Renderer
+
+| イベント | データ |
+|---------|--------|
+| `status-update` | `{ serverStatus: Map, processedImages: number }` |
+| `log-update` | `{ message: string, level: string }` |
+| `error-occurred` | `{ error: string }` |
+
+---
+
+## 6. 処理フロー
+
+### 6.1 メイン処理フロー（ComfyUI Coordinator）
+
+```
+開始
+  ↓
+設定読み込み
+  ↓
+ワークフローロード
+  ↓
+extra_pnginfo ロード (オプション)
+  ↓
+model_loader_groups ロード (オプション)
+  ↓
+ローカルサーバー登録
+  ↓
+ServerWorker 初期化・開始
+  ↓
+QueueMonitor 初期化
+  ↓
+イベント待機開始
+  ↓
+処理開始イベント受信
+  ↓
+画像検索 (ループ開始)
+  ↓
+  画像が存在する？
+  ↓ はい      いいえ
+  ↓            ↓
+  各画像処理   全サーバーrunning=0待機
+  ↓            ↓
+    loop回数分ループ  アップスケールコマンド実行
+    ↓              ↓
+    空きサーバー検索  処理完了イベント発行
+    ↓
+      空きサーバーが見つかった？
+      ↓ はい         いいえ
+      ↓              1分待機 → 再検索
+    画像アップロード
+      ↓
+    ワークフロー構築
+      ↓
+    タスク送信
+      ↓
+  画像移動
+    ↓
+  次の画像へ
+    ↓
+全Worker停止
+  ↓
+イベント待機
+```
+
+### 6.2 Vast.aiインスタンス起動〜処理追加フロー（Vast.ai Manager）
+
+```
+インスタンス起動イベント受信
+  ↓
+Vast.ai APIでインスタンス起動
+  ↓
+初期化待機
+  ↓
+SSH接続
+  ↓
+初期設定実行
+  ↓
+ComfyUI起動
+  ↓
+ComfyUI準備完了待機（プロンプト待ち状態）
+  ↓
+準備完了イベント発行（サーバーURL通知）
+  ↓
+イベント待機
+```
+
+### 6.3 Vast.aiインスタンス終了フロー（処理完了時）
+
+```
+処理完了イベント受信
+  ↓
+Vast.aiインスタンス一覧取得
+  ↓
+各インスタンスに対して:
+  ↓
+SSH接続
+  ↓
+SFTP接続
+  ↓
+出力ファイル一覧取得
+  ↓
+全ファイルダウンロード
+  ↓
+SFTP切断
+  ↓
+ComfyUI停止コマンド
+  ↓
+終了コマンド
+  ↓
+インスタンス破棄
+  ↓
+サーバー削除イベント発行
+```
+
+### 6.2 ServerWorker処理フロー
+
+```
+開始
+  ↓
+クライアントID生成
+  ↓
+1分間隔ループ開始
+  ↓
+ComfyUIサーバーへキュー状態リクエスト
+  ↓
+レスポンス解析
+  ↓
+キュー状態更新 (pending/running)
+  ↓
+停止シグナル？
+  ↓ いいえ   はい
+  ↓        ↓
+1分待機   終了
+  ↓
+繰り返し
+```
+
+---
+
+## 7. エラーハンドリング仕様
+
+### 7.1 通信エラー
+- **現象**: ComfyUIサーバーへの通信失敗
+- **処置**: 3回まで自動リトライ
+- **ログ**: ERRORレベルで記録
+- **ユーザー通知**: GUIでエラーメッセージ表示
+
+### 7.2 ファイルエラー
+- **現象**: 画像ファイルの読み込み/移動失敗
+- **処置**: 該当画像をスキップし、次の画像へ
+- **ログ**: ERRORレベルで記録
+- **ユーザー通知**: GUIでエラーメッセージ表示
+
+### 7.3 設定エラー
+- **現象**: 設定ファイルの形式不正
+- **処置**: デフォルト設定を使用
+- **ログ**: WARNINGレベルで記録
+- **ユーザー通知**: GUIで警告メッセージ表示
+
+### 7.4 ワークフローエラー
+- **現象**: ワークフローの構築失敗
+- **処置**: 該当画像の処理を中断
+- **ログ**: ERRORレベルで記録
+- **ユーザー通知**: GUIでエラーメッセージ表示
+
+---
+
+## 8. 制約事項
+
+### 8.1 技術的制約
+- Node.js環境で動作
+- Electronフレームワークを使用
+- TypeScriptで実装
+- Windows/macOS/Linuxに対応
+
+### 8.2 環境制約
+- ComfyUIサーバーは事前に稼働させる必要がある
+- 入力ディレクトリはローカルドライブに配置
+- 画像ファイルは読み取り権限が必要
+
+### 8.3 パフォーマンス制約
+- 同時接続サーバー数: 10台以下
+- 1サーバーあたりの同時タスク数: 1つ
+- 処理可能画像数: 1万枚以下（推奨）
+
+---
+
+## 9. 品質基準
+
+### 9.1 テストカバレッジ
+- 単体テスト: 80%以上
+- 統合テスト: 主要フローの100%カバレッジ
+
+### 9.2 コード品質
+- ESLintルール準拠
+- TypeScript strictモード
+- Prettierフォーマット適用
+
+### 9.3 ドキュメント品質
+- APIドキュメントの完備
+- ユーザーマニュアルの提供
+- 開発者ドキュメントの提供
+
+---
+
+## 10. リリース基準
+
+### 10.1 必須要件
+- すべての機能要件が実装済み
+- 単体テストが全て合格
+- 統合テストが全て合格
+- デプロイ手順が確立
+
+### 10.2 推奨要件
+- パフォーマンステスト合格
+- セキュリティレビュー完了
+- ユーザビリティテスト合格
+
+### 10.3 オプション要件
+- E2Eテスト実施
+- 負荷テスト実施
+- アクセシビリティ対応
+
+---
+
+## 11. 用語集
+
+| 用語 | 説明 |
+|------|------|
+| ComfyUI | 画像生成・編集のためのノードベースのツール |
+| ワークフロー | ComfyUIで処理手順を定義したJSONファイル |
+| キュー | ComfyUIサーバーでの処理待ち行列 |
+| ノード | ワークフローの最小処理単位 |
+| Switchノード | 条件分岐を行うノード型 |
+| IPC | プロセス間通信 |
+| Renderer | ElectronのUIプロセス |
+| Main | Electronのバックエンドプロセス |
+
+---
+
+## 12. 改版履歴
+
+| バージョン | 日付 | 変更内容 |
+|-----------|------|---------|
+| 1.0 | 2026-01-18 | 初版 (Python → TypeScript/Electronへ移行) |
+| 1.1 | 2026-01-19 | イベント駆動アーキテクチャ追加、処理完了フロー更新 |

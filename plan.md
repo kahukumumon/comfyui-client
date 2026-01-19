@@ -1,387 +1,726 @@
 # ComfyUI 分散処理システム開発計画
 
+## 概要
+Python実装からTypeScript + Electronベースのデスクトップアプリへ完全移行。以下の2つの主要機能を提供：
+
+1. **ComfyUI分散処理機能**: ローカル画像を複数のComfyUIサーバーで並列処理
+2. **Vast.ai管理機能**: Vast.aiのクラウドインスタンスをGUIで管理・自動化
+
 ## 現状
-- **config.json**: send_dir削除済み、単一サーバー設定
-- **loop.py**: 単一ComfyUIサーバー向けの実装
-- **spec.md**: 4台サーバー分散処理の設計完成
+
+- **Python実装**: loop.py (480行), remove_switches.py (270行)
+- **設定**: config.json（単一サーバー設定）
+- **目標**: Electronデスクトップアプリとして再構築
+
+---
 
 ## 開発フェーズ
 
-### Phase 1: 設定ファイル更新
+### Phase 1: プロジェクトセットアップ
 
-**タスク1.1: config.jsonにservers設定を追加**
+**目的**: Electron + TypeScriptプロジェクトの基盤を作成する
 
-```json
-{
-    "input_dir": "C:\\Users\\mixit\\Pictures\\consignment\\kiyoさん用\\９\\0828\\general",
-    "workflow": "I2V_same_img2.json",
-    "loop": 7,
-    "servers": [
-        {"id": "server1", "url": "http://127.0.0.1:8080"},
-        {"id": "server2", "url": "http://127.0.0.1:8081"},
-        {"id": "server3", "url": "http://127.0.0.1:8082"},
-        {"id": "server4", "url": "http://127.0.0.1:8083"}
-    ]
-}
-```
+**タスク**:
+- Node.jsプロジェクトの初期化
+- 依存パッケージのインストール
+- TypeScriptコンパイラの設定
+- ディレクトリ構造の作成
 
-**成果物**: 更新されたconfig.json
+**成果物**:
+- `package.json`（依存関係とスクリプト定義）
+- `tsconfig.json`（TypeScriptコンパイル設定）
+- `src/` ディレクトリ構造
 
----
-
-### Phase 2: loop.py - 新規クラス実装
-
-**タスク2.1: ServerWorkerクラスを実装**
-
-```python
-class ServerWorker(threading.Thread):
-    """各ComfyUIサーバーのキュー状態を監視するワーカー"""
-    def __init__(self, server_id, url):
-        self.server_id = server_id
-        self.url = url
-        self.client_id = str(uuid.uuid4())
-        self.queue_status = {"pending": 0, "running": 0}
-        self.stop_event = threading.Event()
-    
-    def run(self):
-        """1分ごとにキュー状態を更新"""
-        while not self.stop_event.is_set():
-            self.update_queue_status()
-            time.sleep(60)
-    
-    def update_queue_status(self):
-        """ComfyUIからキュー状態を取得して記録"""
-        try:
-            r = requests.get(f"{self.url}/queue", timeout=30)
-            data = r.json()
-            self.queue_status["pending"] = len(data.get("queue_pending", []))
-            self.queue_status["running"] = len(data.get("queue_running", []))
-        except Exception as e:
-            print(f"[{self.server_id}] queue check error: {e}")
-```
-
-**成果物**: ServerWorkerクラス
+**依存パッケージ**:
+- electron
+- typescript
+- axios
+- winston
+- winston-daily-rotate-file
+- uuid
+- form-data
+- glob
+- ssh2（SSH接続用）
+- electron-store（設定永続化用）
 
 ---
 
-**タスク2.2: QueueMonitorクラスを実装**
+### Phase 2: 共通定義の作成
 
-```python
-class QueueMonitor:
-    """ServerWorkerのqueue_statusをスレッドセーフに管理"""
-    def __init__(self, workers: List[ServerWorker]):
-        self.workers = workers
-        self.lock = threading.Lock()
-    
-    def get_statuses(self) -> Dict[str, Dict[str, int]]:
-        """全サーバーのキュー状態を取得"""
-        with self.lock:
-            return {
-                w.server_id: w.queue_status.copy()
-                for w in self.workers
-            }
-    
-    def find_available_server(self) -> Optional[ServerWorker]:
-        """pending=0, running=1 のサーバーを見つける"""
-        with self.lock:
-            for w in self.workers:
-                if (
-                    w.queue_status["pending"] == 0 and
-                    w.queue_status["running"] == 1
-                ):
-                    return w
-            return None
-    
-    def all_servers_empty(self) -> bool:
-        """全サーバーが pending=0, running=0 か確認"""
-        with self.lock:
-            return all(
-                w.queue_status["pending"] == 0 and
-                w.queue_status["running"] == 0
-                for w in self.workers
-            )
-    
-    def submit_to_server(self, worker: ServerWorker, workflow: Dict) -> str:
-        """指定したサーバーにタスクを送信"""
-        payload = {"prompt": workflow, "client_id": worker.client_id}
-        r = requests.post(f"{worker.url}/prompt", json=payload, timeout=60)
-        r.raise_for_status()
-        return r.json()["prompt_id"]
-```
+**目的**: プロジェクト全体で使用する型と定数を定義する
 
-**成果物**: QueueMonitorクラス
+**タスク**:
+- 共通型インターフェースの定義
+- 定数値の定義
+
+**成果物**:
+- `src/shared/types.ts`（型定義）
+- `src/shared/constants.ts`（定数）
+
+**型定義内容**:
+- ComfyUI用: ServerConfig, Config, QueueStatus, WorkflowGraph, ModelLoaderGroup, ExtraPngInfo
+- Vast.ai用: VastConfig, VastInstance, VastTemplate, CostHistory, MachineStatus
+
+**定数内容**:
+- サポートする画像拡張子
+- キュー監視間隔
+- 待機時間設定
+- HTTPタイムアウト
+- Vast.ai APIエンドポイント
 
 ---
 
-**タスク2.3: collect_images関数を実装**
+### Phase 3: ComfyUI - 設定管理機能の実装
 
-```python
-def collect_images(input_dir: Path) -> List[Path]:
-    """ディレクトリを再帰検索してpng/jpg/jpegファイルのリストを返す"""
-    image_paths = list(Path(input_dir).rglob("*.png"))
-    image_paths.extend(Path(input_dir).rglob("*.jpg"))
-    image_paths.extend(Path(input_dir).rglob("*.jpeg"))
-    return sorted(image_paths)
-```
+**目的**: ComfyUI処理に関する設定ファイルの読み込み・保存・更新機能を提供する
 
-**成果物**: collect_images関数
+**タスク**:
+- ComfyUIConfigManagerクラスの実装
+- JSONファイルのパース・シリアライズ
+- 設定値のバリデーション
 
----
+**成果物**:
+- `src/main/ComfyUIConfigManager.ts`
 
-**タスク2.4: move_to_old_folder関数を実装**
-
-```python
-def move_to_old_folder(image_path: Path):
-    """画像を _old サフィックス付きのフォルダに移動"""
-    parent = image_path.parent
-    old_folder = parent.parent / f"{parent.name}_old"
-    old_folder.mkdir(parents=True, exist_ok=True)
-    image_path.rename(old_folder / image_path.name)
-    print(f"[moved] {image_path} -> {old_folder / image_path.name}")
-```
-
-**成果物**: move_to_old_folder関数
+**機能**:
+- 設定ファイルからの読み込み
+- 設定値の取得（input_dir, workflow, loop, servers）
+- 設定の更新
+- 設定ファイルへの保存
 
 ---
 
-### Phase 3: loop.py - 既存関数の更新
+### Phase 4: ComfyUI - ロギングシステムの実装
 
-**タスク3.1: upload_image_to_comfyを更新**
+**目的**: 処理状況をログとして記録する機能を提供する
 
-```python
-def upload_image_to_comfy(server_url: str, image_path: Path) -> str:
-    """指定したサーバーに画像をアップロードしてファイル名を返す"""
-    url = f"{server_url}/upload/image"
-    
-    # ファイル拡張子に応じたContent-Typeを設定
-    content_type = "image/png"
-    if image_path.suffix.lower() in [".jpg", ".jpeg"]:
-        content_type = "image/jpeg"
-    
-    with open(image_path, "rb") as f:
-        files = {"image": (image_path.name, f, content_type)}
-        data = {"type": "input"}
-        r = requests.post(url, files=files, data=data, timeout=60)
-        r.raise_for_status()
-    
-    response_data = r.json()
-    return response_data.get("name", image_path.name)
-```
+**タスク**:
+- Winstonベースのロガー設定
+- コンソール出力の設定
+- ファイル出力の設定（日次ローテーション）
+- ログレベルの設定
 
-**変更点**:
-- 引数に `server_url` を追加
-- jpeg/jpgのContent-Type対応
+**成果物**:
+- `src/main/Logger.ts`
 
-**成果物**: 更新されたupload_image_to_comfy関数
+**機能**:
+- DEBUG/INFO/WARNING/ERRORレベルのログ出力
+- コンソールへのINFO以上レベル出力
+- ファイルへのDEBUG以上レベル出力
+- 日次ローテーション（30日保存）
+- タイムスタンプ付きログフォーマット
 
 ---
 
-**タスク3.2: build_workflowを更新**
+### Phase 5: ComfyUI - サーバー監視機能の実装
 
-```python
-def build_workflow(image_path: Path, path_for_decision: Path):
-    """アップロードした画像のパスをノード2に設定したワークフローを構築"""
-    # ワークフローのコピーを作成
-    graph = json.loads(json.dumps(wf))
-    
-    # ノード2が存在する場合、画像名を設定
-    if LOAD_NODE_ID in graph:
-        graph[LOAD_NODE_ID]["inputs"]["image"] = image_path
-    else:
-        # ノード2が存在しない場合は動的に追加
-        graph[LOAD_NODE_ID] = {
-            "inputs": {
-                "image": image_path
-            },
-            "class_type": "LoadImage",
-            "_meta": {
-                "title": "LoadImage"
-            }
-        }
-    
-    # パスに応じてスキップ対象ノードを決定し、グラフに反映
-    skip_ids = collect_skip_node_ids_for_path(path_for_decision) if GROUPS else set()
-    if skip_ids:
-        graph = bypass_nodes(graph, skip_ids)
-    
-    # 最後に Switch ノードの除去最適化
-    return remove_switches.remove_switch_nodes(graph)
-```
+**目的**: ComfyUIサーバーの状態を監視し、タスク送信を制御する
 
-**変更点**:
-- 引数を `image_path: Path` に変更（ファイル名のみ受け取る）
-- アップロード処理を呼び出し元に移動
+**タスク**:
+- ServerWorkerクラスの実装
+- QueueMonitorクラスの実装
+- 非同期処理による状態監視
+- Mutexパターンによる排他制御
 
-**成果物**: 更新されたbuild_workflow関数
+**成果物**:
+- `src/main/ComfyUIServerWorker.ts`
+- `src/main/ComfyUIQueueMonitor.ts`
+
+**ServerWorker機能**:
+- クライアントIDの生成
+- 定期的なキュー状態取得（1分間隔）
+- キュー状態の保持（pending/running）
+- HTTPリクエスト用Axiosインスタンス管理
+- ワーカーの開始・停止制御
+
+**QueueMonitor機能**:
+- 全ServerWorkerの管理
+- 全サーバーのキュー状態取得
+- 空きサーバーの検索（pending=0, running<=1）
+- タスク送信機能
+- 排他制御による状態管理
 
 ---
 
-### Phase 4: main_loopの書き換え
+### Phase 6: ComfyUI - 画像管理機能の実装
 
-**タスク4.1: main_loopをマルチサーバー対応に書き換え**
+**目的**: 画像の検索、移動、アップロード機能を提供する
 
-```python
-def main_loop():
-    # ServerWorkerの初期化
-    servers = [
-        ServerWorker(srv["id"], srv["url"])
-        for srv in CONFIG["servers"]
-    ]
-    
-    # 全ワーカースレッドを開始
-    for worker in servers:
-        worker.start()
-    
-    monitor = QueueMonitor(servers)
-    
-    # メインループ
-    while True:
-        # 毎回画像検索
-        image_paths = collect_images(INPUT_DIR)
-        
-        # 画像が0なら終了
-        if not image_paths:
-            print("[info] no more images found, exiting...")
-            break
-        
-        # 各画像を処理
-        for image_path in image_paths:
-            # loop回タスクを送信
-            for _ in range(CONFIG["loop"]):
-                # 空きサーバーを探す
-                while True:
-                    available_server = monitor.find_available_server()
-                    if available_server:
-                        break
-                    
-                    # 全サーバーが空いている場合、ServerWorkerが更新されるのを待つ
-                    if monitor.all_servers_empty():
-                        time.sleep(1)
-                    else:
-                        # いずれかのサーバーが処理中の場合、1分待機
-                        time.sleep(60)
-                
-                # 画像をアップロードしてタスク送信
-                uploaded_filename = upload_image_to_comfy(available_server.url, image_path)
-                workflow = build_workflow(uploaded_filename, image_path)
-                prompt_id = monitor.submit_to_server(available_server, workflow)
-                print(f"[{available_server.server_id}] queued {image_path} -> {prompt_id}")
-            
-            # loop回終わったら画像を移動
-            move_to_old_folder(image_path)
-    
-    # 終了処理
-    print("[info] stopping workers...")
-    for worker in servers:
-        worker.stop_event.set()
-        worker.join()
-    print("[info] all workers stopped")
-```
+**タスク**:
+- ImageManagerクラスの実装
+- 再帰的な画像検索
+- 画像のディレクトリ移動
+- ComfyUIサーバーへの画像アップロード
 
-**変更点**:
-- ServerWorker初期化・起動
-- QueueMonitor初期化
-- while Trueで毎回画像検索
-- 画像が0ならbreak
-- 空きサーバー検出とタスク送信
-  - 全サーバーが空いている場合: 1秒待機（ServerWorkerが状態を更新するのを待つ）
-  - いずれかのサーバーが処理中の場合: 1分待機
-- 終了時のクリーンアップ
+**成果物**:
+- `src/main/ImageManager.ts`
 
-**成果物**: 更新されたmain_loop関数
+**機能**:
+- 指定ディレクトリ以下の画像検索（PNG/JPG/JPEG）
+- 検索結果のソート
+- 処理済み画像の移動（`{dir}_old`フォルダへ）
+- サーバーへの画像アップロード（Multipart Form Data）
+- Content-Typeの自動判定
 
 ---
 
-### Phase 5: インポート追加と設定更新
+### Phase 7: ComfyUI - Switchノード削除機能の実装
 
-**タスク5.1: threadingインポートを追加**
+**目的**: ワークフローからSwitchノードをバイパス・削除する
 
-```python
-import threading
-```
+**タスク**:
+- SwitchRemoverクラスの実装
+- ノード接続の解析
+- 参照置換の実装
+- Switchノードの検出と削除
 
-**タスク5.2: COMFY定数を削除（各サーバーごとにURLがあるため）**
-**タスク5.3: CONFIGからserversを読み込む**
+**成果物**:
+- `src/main/SwitchRemover.ts`
 
-```python
-# CONFIGから設定読み込み
-INPUT_DIR = CONFIG["input_dir"]
-WORKFLOW_JSON = CONFIG["workflow"]
-LOOP_COUNT = CONFIG.get("loop", 1)
-SERVERS_CONFIG = CONFIG.get("servers", [])
-```
-
-**成果物**: 更新されたインポートと設定読み込み
-
----
-
-### Phase 6: 旧コードの削除・整理
-
-**タスク6.1: 不要な定数・関数を削除**
-
-削除対象:
-- `COMFY = "http://127.0.0.1:8080"`
-- `CLIENT_ID = str(uuid.uuid4())`
-- 旧 `submit` 関数
-- 旧 `main_loop` 関数
-- 旧 `get_queue_status` 関数
-
-**成果物**: 整理されたloop.py
+**機能**:
+- Switchノードの検出（class_typeに"Switch"を含む）
+- データ接続のリストアップ
+- 上流ノードへの参照置換
+- Switchノードの削除
+- ワークフローのディープコピー
 
 ---
 
-### Phase 7: テスト
+### Phase 8: ComfyUI - ワークフロー構築機能の実装
 
-**タスク7.1: 単体テスト**
+**目的**: 画像パスに応じてワークフローを動的に構築・最適化する
 
-- ServerWorkerのキュー状態更新
-- QueueMonitorのスレッドセーフ動作
-- collect_images関数
-- move_to_old_folder関数
+**タスク**:
+- WorkflowBuilderクラスの実装
+- ワークフローファイルの読み込み
+- 画像パスの反映
+- ノードのスキップ判定
+- Switchノード削除の統合
 
-**タスク7.2: 統合テスト**
+**成果物**:
+- `src/main/WorkflowBuilder.ts`
 
-- シングルサーバーでの基本的な処理フロー
-- マルチサーバーでのタスク配分
-- 空き待機の挙動
-- 画像移動の動作
+**機能**:
+- ワークフローファイルの読み込み
+- LoadImageノードへの画像名設定
+- 乱数シードの生成
+- モデルローダーグループに基づくノードスキップ
+- Switchノード削除の適用
 
-**タスク7.3: 負荷テスト**
+---
 
-- 複数の同時接続
-- 大量の画像処理
+### Phase 9: ComfyUI - メイン処理機能の実装
 
-**成果物**: テストレポート
+**目的**: 画像処理の全体フローを制御する
+
+**タスク**:
+- ComfyUIMainCoordinatorクラスの実装
+- 初期化処理
+- メインループの実装
+- 終了処理
+
+**成果物**:
+- `src/main/ComfyUIMainCoordinator.ts`
+
+**初期化機能**:
+- extra_pnginfo.jsonの読み込み
+- ワークフロービルダーの初期化
+- モデルローダーグループの読み込み
+- ServerWorkerの初期化
+- QueueMonitorの初期化
+
+**メインループ機能**:
+- 定期的な画像検索
+- 画像がなくなったら終了判定
+- 各画像に対するloop回数分の処理
+- 空きサーバーの待機・検索
+- 画像のアップロード・ワークフロー構築・タスク送信
+- 画像の移動
+
+**終了処理機能**:
+- 全Workerの停止
+- ログ出力
+
+---
+
+### Phase 10: Vast.ai - 初期設定機能の実装
+
+**目的**: Vast.ai API連携の初期設定を提供する
+
+**タスク**:
+- VastConfigManagerクラスの実装
+- API Keyの検証機能
+- SSH鍵の生成・登録機能
+- 設定の永続化（electron-store）
+
+**成果物**:
+- `src/main/VastConfigManager.ts`
+
+**機能**:
+- API Keyの入力・マスク表示・保存
+- コスト上限の設定・保存
+- API Keyの有効性検証
+- SSH公開鍵の生成（Ed25519）
+- SSH鍵のVast.aiへの登録
+- 設定の永続化
+
+---
+
+### Phase 11: Vast.ai - APIクライアントの実装
+
+**目的**: Vast.ai APIとの通信を管理する
+
+**タスク**:
+- VastAPIClientクラスの実装
+- 全APIエンドポイントの実装
+- エラーハンドリング
+
+**成果物**:
+- `src/main/VastAPIClient.ts`
+
+**機能**:
+- テンプレート一覧の取得（検索、フィルタリング）
+- インスタンスの起動
+- インスタンスの状態確認
+- インスタンスの一時停止
+- インスタンスの終了
+- インスタンスの破棄
+- 請求履歴の取得
+
+---
+
+### Phase 12: Vast.ai - インスタンス管理機能の実装
+
+**目的**: Vast.aiインスタンスのライフサイクルを管理する
+
+**タスク**:
+- InstanceManagerクラスの実装
+- 自動起動・終了のフロー管理
+- SSH接続と初期設定の自動化
+- ComfyUIの起動・停止の自動化
+
+**成果物**:
+- `src/main/InstanceManager.ts`
+
+**機能**:
+- 稼働中マシンの一覧表示
+- 稼働中マシンの詳細表示
+- 稼働中マシンの一時停止
+- 稼働中マシンの終了
+- 候補インスタンスの起動
+- 起動後の自動SSH接続
+- 初期設定の自動実行
+- ComfyUIの自動起動
+- 処理完了後のComfyUI自動停止
+- コマンド実行後のインスタンス破棄
+
+---
+
+### Phase 13: Vast.ai - SSH接続機能の実装
+
+**目的**: Vast.aiインスタンスへのSSH接続を管理する
+
+**タスク**:
+- SSHManagerクラスの実装（ssh2ライブラリ使用）
+- コマンド実行機能
+- ファイル転送機能
+
+**成果物**:
+- `src/main/SSHManager.ts`
+
+**機能**:
+- SSH接続の確立
+- コマンドの非同期実行
+- 出力のリアルタイム監視
+- ファイルのアップロード・ダウンロード
+- 接続の切断
+
+---
+
+### Phase 14: Vast.ai - コスト・履歴管理機能の実装
+
+**目的**: 使用コストの追跡・表示機能を提供する
+
+**タスク**:
+- CostTrackerクラスの実装
+- コスト計算機能
+- 履歴の保存・エクスポート
+
+**成果物**:
+- `src/main/CostTracker.ts`
+
+**機能**:
+- 本日/今月の使用額計算
+- インスタンス別の累計コスト計算
+- ingress/egressの請求額計算
+- 請求履歴の更新（手動・自動）
+- CSV形式でのエクスポート
+- コスト上限の監視・自動停止
+
+---
+
+### Phase 15: Vast.ai - 自動処理連携機能の実装
+
+**目的**: Vast.aiインスタンスとComfyUI処理の連携を自動化する
+
+**タスク**:
+- AutoWorkflowIntegrationクラスの実装
+- ComfyUIMainCoordinatorとの連携
+- 動的サーバー設定の更新
+
+**成果物**:
+- `src/main/AutoWorkflowIntegration.ts`
+
+**機能**:
+- Vast.aiインスタンス起動後にComfyUIを自動起動
+- ComfyUIがプロンプト待ち状態になったら自動タスク送信
+- 全タスク送信完了後にComfyUIを停止
+- 終了コマンド実行後の待機
+- インスタンスの破棄
+- 動的なサーバー設定の追加・削除
+
+---
+
+### Phase 16: Electronメインプロセスの実装
+
+**目的**: Electronアプリのメインプロセスを作成する
+
+**タスク**:
+- main.tsの実装
+- BrowserWindowの作成
+- IPCハンドラーの実装（ComfyUI + Vast.ai）
+- アプリケーションライフサイクルの管理
+
+**成果物**:
+- `src/main/main.ts`
+
+**機能**:
+- BrowserWindowの作成・管理
+- ComfyUI用IPCハンドラー
+- Vast.ai用IPCハンドラー
+- アプリ終了時のクリーンアップ
+
+---
+
+### Phase 17: レンダラープロセス（GUI）の実装
+
+**目的**: GUIユーザーインターフェースを作成する
+
+**タスク**:
+- HTMLの作成（タブ対応）
+- CSSの作成
+- TypeScriptの実装
+- IPC通信の実装
+
+**成果物**:
+- `src/renderer/index.html`
+- `src/renderer/styles.css`
+- `src/renderer/renderer.ts`
+
+**GUI機能**:
+
+**ヘッダー**:
+- タイトル
+- 設定ボタン（ComfyUI/Vast.ai切り替え）
+- コスト・履歴ボタン
+
+**ComfyUIタブ**:
+- 入力ディレクトリ設定
+- ワークフローファイル設定
+- ループ回数設定
+- サーバー設定（追加・削除・編集）
+- 設定保存ボタン
+- サーバーステータス表示
+- ログパネル
+- 処理開始・停止ボタン
+
+**Vast.aiタブ**:
+- **初期設定エリア**:
+  - API Key入力（マスク表示・保存可）
+  - コスト上限入力（USD）
+  - API Key検証ボタン
+  - SSH公開鍵生成&登録ボタン
+  - 設定保存ボタン
+
+- **稼働中マシン管理**:
+  - 一覧表示（状態、経過時間）
+  - 詳細ボタン
+  - 一時停止ボタン
+  - 終了ボタン
+
+- **候補一覧（テーブル）**:
+  - GPU時間単価表示
+  - ストレージ時間単価表示
+  - ingress単価表示
+  - egress単価表示
+  - reliability表示
+  - 回線速度（up/down）表示
+  - 自動起動後SSH接続チェック
+  - 起動失敗時リトライチェック
+  - 検索機能
+  - 行ごとの起動ボタン
+
+- **コスト・履歴**:
+  - 本日/今月の使用額表示
+  - インスタンス別累計表示
+  - ingress/egress請求額表示
+  - 請求履歴更新ボタン
+  - CSVエクスポートボタン
+
+- **安全装置**:
+  - 上限コスト超過時の自動停止チェック
+
+---
+
+### Phase 18: ビルド設定の作成
+
+**目的**: TypeScriptコンパイルとElectronパッケージングの設定
+
+**タスク**:
+- tsconfig.jsonの作成
+- package.jsonの更新
+- スクリプトの定義
+- electron-builderの設定
+
+**成果物**:
+- `tsconfig.json`
+- 更新された`package.json`
+- `electron-builder.json`
+
+**ビルド設定**:
+- TypeScriptコンパイルオプション
+- 出力ディレクトリの設定
+- ソースマップの設定
+- ビルドスクリプト（build, start, dev, watch）
+- パッケージ化設定（Windows/macOS/Linux）
 
 ---
 
 ## 実装順序の推奨
 
-1. **Phase 1**: config.json更新（5分）
-2. **Phase 2**: 新規クラス・関数実装（30分）
-3. **Phase 3**: 既存関数の更新（20分）
-4. **Phase 5**: インポート・設定更新（5分）
-5. **Phase 4**: main_loop書き換え（30分）
-6. **Phase 6**: 旧コード削除（10分）
-7. **Phase 7**: テスト（30分）
+### 並列実行可能なフェーズ
 
-**合計見積時間**: 約2時間30分
+**並列グループ1**:
+- Phase 2: 共通定義の作成
+- Phase 3: ComfyUI設定管理機能の実装
+- Phase 4: ロギングシステムの実装
+
+**並列グループ2**（グループ1完了後）:
+- Phase 5: ComfyUIサーバー監視機能の実装
+- Phase 6: ComfyUI画像管理機能の実装
+- Phase 7: ComfyUI Switchノード削除機能の実装
+
+**並列グループ3**（グループ2完了後）:
+- Phase 8: ComfyUIワークフロー構築機能の実装
+- Phase 9: ComfyUIメイン処理機能の実装
+
+**並列グループ4**（グループ1完了後、グループ3と並列可能）:
+- Phase 10: Vast.ai初期設定機能の実装
+- Phase 11: Vast.ai APIクライアントの実装
+- Phase 13: Vast.ai SSH接続機能の実装
+
+**並列グループ5**（グループ4完了後）:
+- Phase 12: Vast.aiインスタンス管理機能の実装
+- Phase 14: Vast.aiコスト・履歴管理機能の実装
+
+**並列グループ6**（グループ3とグループ5完了後）:
+- Phase 15: Vast.ai自動処理連携機能の実装
+
+**並列グループ7**（グループ6完了後）:
+- Phase 16: Electronメインプロセスの実装
+- Phase 17: レンダラープロセス（GUI）の実装
+
+**最後**:
+- Phase 18: ビルド設定の作成
+
+---
+
+## テスト計画
+
+### 単体テスト
+
+対象モジュール:
+- ComfyUI系:
+  - ComfyUIConfigManager
+  - Logger
+  - ComfyUIServerWorker
+  - ComfyUIQueueMonitor
+  - ImageManager
+  - SwitchRemover
+  - WorkflowBuilder
+
+- Vast.ai系:
+  - VastConfigManager
+  - VastAPIClient
+  - InstanceManager
+  - SSHManager
+  - CostTracker
+  - AutoWorkflowIntegration
+
+カバレッジ目標: 80%以上
+
+### 統合テスト
+
+ComfyUI系:
+- シングルサーバーでの処理フロー
+- マルチサーバーでのタスク配分
+- 空き待機の挙動
+- 画像移動の動作
+- IPC通信の動作
+
+Vast.ai系:
+- インスタンス起動〜終了のフロー
+- SSH接続とコマンド実行
+- 自動処理連携
+- コスト計算の正確性
+- コスト上限による自動停止
+
+### E2Eテスト
+
+テストシナリオ:
+- ComfyUI設定のGUI操作
+- Vast.ai初期設定のGUI操作
+- インスタンス起動・管理
+- 処理の開始・停止
+- ステータスの確認
+- ログの確認
+
+---
+
+## 品質管理
+
+### コード品質
+- ESLintルールの適用
+- Prettierフォーマットの適用
+- TypeScript strictモードの使用
+- コードレビューの実施
+
+### ドキュメント
+- APIドキュメントの作成
+- コメントの追加（重要なロジックのみ）
+- READMEの作成
+
+---
+
+## リスク管理
+
+### 技術的リスク
+
+| リスク | 影響 | 緩和策 |
+|--------|------|--------|
+| Node.jsのバージョン互換性 | 高 | Node.jsバージョン固定、依存パッケージのバージョン管理 |
+| Electronのセキュリティ更新 | 中 | 定期的なバージョン更新、セキュリティパッチの適用 |
+| 非同期処理の複雑さ | 中 | テストによる動作保証、ログによるデバッグ支援 |
+| Vast.ai API仕様変更 | 中 | APIバージョン固定、変更監視 |
+| SSH接続の安定性 | 中 | リトライ実装、エラーハンドリング強化 |
+
+### 開発リスク
+
+| リスク | 影響 | 緩和策 |
+|--------|------|--------|
+| スケジュール遅延 | 中 | マイルストーン設定、進捗の可視化 |
+| 要件変更 | 中 | 変更管理プロセスの導入 |
+| フェーズ数増加による複雑化 | 中 | 並列実行による短縮、タスク管理ツール活用 |
+
+---
+
+## 進捗管理
+
+### マイルストーン
+
+| マイルストーン | 完了目標 | 成果物 |
+|--------------|---------|--------|
+| MS1 | プロジェクト基盤完了 | Phase 1-4 |
+| MS2 | ComfyUIコア機能完了 | Phase 5-9 |
+| MS3 | Vast.ai基本機能完了 | Phase 10-14 |
+| MS4 | 自動連携機能完了 | Phase 15 |
+| MS5 | GUI実装完了 | Phase 16-17 |
+| MS6 | リリース準備完了 | Phase 18 + テスト |
+
+### タスク管理ツール
+
+- GitHub Issues（タスク管理）
+- GitHub Projects（進捗可視化）
+- GitHub Actions（CI/CD）
 
 ---
 
 ## 開発開始条件
 
-- [x] spec.mdが完成している
-- [x] config.jsonの基本設定がある
-- [x] loop.pyの既存実装がある
+- Node.js 18+ インストール済み
+- Python実装の仕様理解済み
+- Electronの基本知識あり
+- TypeScriptの基礎知識あり
+- Vast.aiの基本知識あり
+
+---
 
 ## 完了条件
 
-- [x] config.jsonにservers設定が追加されている
-- [x] loop.pyが4台サーバー分散処理に対応している
-- [x] 画像がpng/jpg/jpegに対応している
-- [x] 画像処理後に_oldフォルダに移動している
-- [x] 全サーバーが空いている時、1秒待機して再チェック
-- [x] いずれかのサーバーが処理中の場合、1分待機
-- [x] 画像がなくなったら正常終了している
-- [x] テストが通っている（未実施、必要であれば実行可能）
+### 必須
+
+**ComfyUI機能**:
+- [ ] TypeScriptコードがコンパイル可能
+- [ ] Electronアプリが起動する
+- [ ] ComfyUI設定がGUIで可能
+- [ ] 画像処理が正常に動作
+- [ ] ログが正常に出力される
+- [ ] マルチサーバー分散処理が動作
+
+**Vast.ai機能**:
+- [ ] API Key検証が可能
+- [ ] SSH鍵の生成・登録が可能
+- [ ] インスタンスの起動・終了が可能
+- [ ] SSH接続とコマンド実行が可能
+- [ ] コスト追跡が正確
+- [ ] コスト上限による自動停止が動作
+- [ ] 自動処理連携が動作
+
+**GUI**:
+- [ ] タブ切り替えがスムーズ
+- [ ] 全ての入力欄・ボタンが機能
+- [ ] ステータス表示がリアルタイム
+- [ ] エラーメッセージが表示される
+
+### 推奨
+
+- [ ] 単体テストが全て合格
+- [ ] 統合テストが全て合格
+- [ ] デプロイ手順が確立
+- [ ] ユーザーマニュアルが完成
+
+---
+
+## 付録
+
+### 用語集
+
+**ComfyUI関連**:
+- **Renderer Process**: ElectronのUIを描画するプロセス
+- **Main Process**: Electronのバックエンド処理を行うプロセス
+- **IPC**: Inter-Process Communication（プロセス間通信）
+- **Mutex**: 相互排他ロック（共有資源の保護）
+
+**Vast.ai関連**:
+- **Instance**: Vast.aiのクラウドGPUインスタンス
+- **Template**: インスタンス起動用のテンプレート設定
+- **Ed25519**: SSH用公開鍵暗号方式
+- **ingress**: データ受信量
+- **egress**: データ送信量
+
+### 参考リソース
+
+- Electron公式ドキュメント: https://www.electronjs.org/docs
+- TypeScript公式ドキュメント: https://www.typescriptlang.org/docs/
+- Winstonロギング: https://github.com/winstonjs/winston
+- Vast.ai APIドキュメント: https://docs.vast.ai/
+- ssh2モジュール: https://github.com/mscdex/ssh2
+
+---
+
+## 改版履歴
+
+| バージョン | 日付 | 変更内容 |
+|-----------|------|---------|
+| 1.0 | 2026-01-18 | 初版 (Python → TypeScript/Electron移行計画) |
+| 1.1 | 2026-01-18 | Vast.ai管理機能を追加、フェーズを18個に拡張 |
