@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com;" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ComfyUI Client</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-header">
+        <div>
+          <p class="eyebrow">ComfyUI Multi-Server Desktop</p>
+          <h1>ComfyUI Client</h1>
+        </div>
+        <div class="header-actions">
+          <button class="ghost" data-tab="comfy">ComfyUI</button>
+          <button class="ghost" data-tab="vast">Vast.ai</button>
+          <button class="ghost" data-tab="costs">Costs</button>
+        </div>
+      </header>
+
+      <main class="tabs">
+        <section id="tab-comfy" class="tab active">
+          <div class="grid">
+            <section class="panel">
+              <h2>Processing Setup</h2>
+              <label>Input Directory</label>
+              <input id="input-dir" type="text" placeholder="C:\\images\\input" />
+
+              <label>Workflow JSON</label>
+              <input id="workflow" type="text" placeholder="C:\\workflows\\base.json" />
+
+              <label>Loop Count</label>
+              <input id="loop" type="number" min="1" />
+
+              <div class="servers">
+                <div class="servers-header">
+                  <h3>Servers</h3>
+                  <button id="add-server" class="ghost">Add</button>
+                </div>
+                <div id="server-list"></div>
+              </div>
+
+              <button id="save-config" class="primary">Save Config</button>
+            </section>
+
+            <section class="panel">
+              <h2>Status</h2>
+              <div id="status-list" class="status-list"></div>
+              <div class="status-summary">
+                <span>Processed:</span>
+                <strong id="processed-count">0</strong>
+              </div>
+              <div class="controls">
+                <button id="start-processing" class="primary">Start</button>
+                <button id="stop-processing" class="outline">Stop</button>
+              </div>
+            </section>
+          </div>
+
+          <section class="panel log-panel">
+            <div class="log-header">
+              <h2>Logs</h2>
+              <select id="log-filter">
+                <option value="debug">Debug</option>
+                <option value="info" selected>Info</option>
+                <option value="warn">Warn</option>
+                <option value="error">Error</option>
+              </select>
+            </div>
+            <div id="log-output" class="log-output"></div>
+          </section>
+        </section>
+
+        <section id="tab-vast" class="tab">
+          <div class="grid">
+            <section class="panel">
+              <h2>Vast.ai Setup</h2>
+              <label>API Key</label>
+              <input id="vast-api-key" type="password" placeholder="api_key" />
+
+              <label>Cost Limit (USD)</label>
+              <input id="vast-cost-limit" type="number" min="0" step="0.01" />
+
+              <label class="checkbox">
+                <input id="vast-auto-stop" type="checkbox" />
+                Auto-stop on limit
+              </label>
+
+              <div class="controls">
+                <button id="vast-validate" class="outline">Validate</button>
+                <button id="vast-generate-key" class="ghost">Generate SSH Key</button>
+                <button id="vast-register-key" class="ghost">Register SSH Key</button>
+                <button id="vast-save" class="primary">Save</button>
+              </div>
+            </section>
+
+            <section class="panel">
+              <h2>Instances</h2>
+              <div class="controls">
+                <button id="vast-refresh-instances" class="ghost">Refresh</button>
+              </div>
+              <div id="vast-instances" class="list"></div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="templates-header">
+              <h2>Templates</h2>
+              <select id="vast-gpu-filter">
+                <option value="all">All GPUs</option>
+                <option value="RTX 4080">RTX 4080 (1x)</option>
+                <option value="RTX 4080S">RTX 4080S (1x)</option>
+                <option value="RTX 4090" selected>RTX 4090 (1x)</option>
+                <option value="RTX 4090D">RTX 4090D (1x)</option>
+                <option value="RTX 5080">RTX 5080 (1x)</option>
+                <option value="RTX 5090">RTX 5090 (1x)</option>
+              </select>
+              <button id="vast-refresh-templates" class="ghost">Refresh</button>
+            </div>
+            <div class="template-actions">
+              <label>Template ID</label>
+              <input id="vast-template-id" type="text" placeholder="365907ff85077738bce82a3156d65518" />
+              <button id="vast-start-template" class="primary">Start Template</button>
+            </div>
+            <div id="vast-templates" class="list"></div>
+          </section>
+        </section>
+
+        <section id="tab-costs" class="tab">
+          <section class="panel">
+            <h2>Cost History</h2>
+            <div class="controls">
+              <button id="vast-refresh-costs" class="ghost">Refresh</button>
+              <button id="vast-export-costs" class="outline">Export CSV</button>
+            </div>
+            <div id="vast-costs" class="list"></div>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>

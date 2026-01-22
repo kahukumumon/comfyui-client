@@ -1,0 +1,57 @@
+import fs from "fs";
+import path from "path";
+import { Config } from "../shared/types";
+
+export class ComfyUIConfigManager {
+  private configPath: string;
+
+  constructor(configPath?: string) {
+    this.configPath = configPath ?? path.resolve("config.json");
+  }
+
+  getConfigPath(): string {
+    return this.configPath;
+  }
+
+  loadConfig(): Config {
+    const raw = fs.readFileSync(this.configPath, "utf-8");
+    const parsed = JSON.parse(raw) as Config;
+    this.validateConfig(parsed);
+    return parsed;
+  }
+
+  saveConfig(config: Config): void {
+    this.validateConfig(config);
+    fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), "utf-8");
+  }
+
+  updateConfig(partial: Partial<Config>): Config {
+    const current = this.loadConfig();
+    const merged = { ...current, ...partial } as Config;
+    this.saveConfig(merged);
+    return merged;
+  }
+
+  private validateConfig(config: Config): void {
+    if (!config.input_dir || typeof config.input_dir !== "string") {
+      throw new Error("input_dir must be a string");
+    }
+    if (!config.workflow || typeof config.workflow !== "string") {
+      throw new Error("workflow must be a string");
+    }
+    if (!Number.isInteger(config.loop) || config.loop < 1) {
+      throw new Error("loop must be an integer >= 1");
+    }
+    if (!Array.isArray(config.servers)) {
+      throw new Error("servers must be an array");
+    }
+    for (const server of config.servers) {
+      if (!server.id || typeof server.id !== "string") {
+        throw new Error("server.id must be a string");
+      }
+      if (!server.url || typeof server.url !== "string") {
+        throw new Error("server.url must be a string");
+      }
+    }
+  }
+}

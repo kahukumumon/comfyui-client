@@ -1,0 +1,85 @@
+export interface ServerConfig {
+  id: string;
+  url: string;
+}
+
+export interface Config {
+  input_dir: string;
+  workflow: string;
+  loop: number;
+  servers: ServerConfig[];
+}
+
+export interface QueueStatus {
+  pending: number;
+  running: number;
+}
+
+export interface WorkflowNode {
+  class_type: string;
+  inputs?: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export type WorkflowGraph = Record<string, WorkflowNode>;
+
+export interface ModelLoaderGroup {
+  subgraph_id: string;
+  trigger_folder_name: string[];
+  node_ids: string[];
+}
+
+export type ExtraPngInfo = Record<string, unknown>;
+
+export interface VastConfig {
+  apiKey: string;
+  costLimitUsd: number;
+  sshPublicKey?: string;
+  sshPrivateKeyPath?: string;
+  autoStopOnLimit?: boolean;
+}
+
+export interface VastInstance {
+  id: number;
+  status: string;
+  hostname?: string;
+  public_ip?: string;
+  ssh_port?: number;
+}
+
+export interface VastTemplateFilter {
+  gpuName?: string;
+  rentable?: boolean;
+}
+
+export interface VastTemplate {
+  id: number;
+  gpu_name?: string;
+  num_gpus?: number;
+  gpu_ram?: number;
+  cpu_cores?: number;
+  cpu_ram?: number;
+  hourly_cost?: number;
+  dlperf?: number;
+  reliability?: number;
+  verification?: string;
+  geolocation?: string;
+  bundle_id?: number;
+  rentable?: boolean;
+}
+
+export interface CostHistory {
+  date: string;
+  amount: number;
+  ingress?: number;
+  egress?: number;
+  instance_id?: number;
+}
+
+export interface MachineStatus {
+  id: number;
+  status: string;
+  running: boolean;
+  uptimeSeconds?: number;
+}
