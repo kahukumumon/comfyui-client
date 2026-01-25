@@ -31,8 +31,12 @@ contextBridge.exposeInMainWorld("api", {
   vastStopInstance: (instanceId: number) => ipcRenderer.invoke("vast-stop-instance", instanceId),
   vastDestroyInstance: (instanceId: number) => ipcRenderer.invoke("vast-destroy-instance", instanceId),
   vastRefreshCosts: () => ipcRenderer.invoke("vast-refresh-costs"),
-  vastExportCosts: () => ipcRenderer.invoke("vast-export-costs")
-  ,
+  vastExportCosts: () => ipcRenderer.invoke("vast-export-costs"),
+  getLoraOptions: (): Promise<string[]> => ipcRenderer.invoke("get-lora-options"),
+  selectFolder: (initialPath?: string): Promise<string | null> =>
+    ipcRenderer.invoke("select-folder", { initialPath }),
+  selectFile: (initialPath?: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> =>
+    ipcRenderer.invoke("select-file", { initialPath, filters }),
   logToFile: (level: string, message: string) =>
     ipcRenderer.invoke("ui-log", { level, message })
 });

@@ -1,0 +1,20 @@
+{
+  "appId": "comfyui.client",
+  "productName": "ComfyUI Client",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*"
+  ],
+  "asar": true,
+  "win": {
+    "target": "nsis"
+  },
+  "mac": {
+    "target": "dmg"
+  },
+  "linux": {
+    "target": "AppImage"
+  }
+}

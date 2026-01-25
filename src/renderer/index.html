@@ -23,14 +23,26 @@
 
       <main class="tabs">
         <section id="tab-comfy" class="tab active">
-          <div class="grid">
-            <section class="panel">
+          <div class="grid comfy-grid">
+            <section class="panel panel-processing">
               <h2>Processing Setup</h2>
               <label>Input Directory</label>
-              <input id="input-dir" type="text" placeholder="C:\\images\\input" />
+              <div class="input-row">
+                <input id="input-dir" type="text" placeholder="C:\\images\\input" />
+                <button id="input-dir-browse" class="ghost" type="button">Browse</button>
+              </div>
 
               <label>Workflow JSON</label>
-              <input id="workflow" type="text" placeholder="C:\\workflows\\base.json" />
+              <div class="input-row">
+                <input id="workflow" type="text" placeholder="C:\\workflows\\base.json" />
+                <button id="workflow-browse" class="ghost" type="button">Browse</button>
+              </div>
+
+              <label>SSH Upload Folder</label>
+              <div class="input-row">
+                <input id="ssh-upload-dir" type="text" placeholder="C:\\uploads" />
+                <button id="ssh-upload-browse" class="ghost" type="button">Browse</button>
+              </div>
 
               <label>Loop Count</label>
               <input id="loop" type="number" min="1" />
@@ -46,7 +58,7 @@
               <button id="save-config" class="primary">Save Config</button>
             </section>
 
-            <section class="panel">
+            <section class="panel panel-status">
               <h2>Status</h2>
               <div id="status-list" class="status-list"></div>
               <div class="status-summary">
@@ -57,6 +69,20 @@
                 <button id="start-processing" class="primary">Start</button>
                 <button id="stop-processing" class="outline">Stop</button>
               </div>
+            </section>
+
+            <section class="panel panel-lora">
+              <h2>LoRA</h2>
+              <div class="lora-section">
+                <h3>使用Lora</h3>
+                <div id="lora-list" class="lora-list"></div>
+              </div>
+            </section>
+
+            <section class="panel panel-command">
+              <h2>Run Command</h2>
+              <label>Command</label>
+              <textarea id="lora-command" rows="4" placeholder="bash /path/to/script.sh"></textarea>
             </section>
           </div>
 

@@ -1,6 +1,22 @@
 type Api = {
-  getConfig: () => Promise<{ input_dir: string; workflow: string; loop: number; servers: { id: string; url: string }[] }>;
-  saveConfig: (config: { input_dir: string; workflow: string; loop: number; servers: { id: string; url: string }[] }) => Promise<{ success: boolean }>;
+  getConfig: () => Promise<{
+    input_dir: string;
+    workflow: string;
+    loop: number;
+    servers: { id: string; url: string }[];
+    lora_selections?: string[];
+    ssh_upload_dir?: string;
+    lora_command?: string;
+  }>;
+  saveConfig: (config: {
+    input_dir: string;
+    workflow: string;
+    loop: number;
+    servers: { id: string; url: string }[];
+    lora_selections?: string[];
+    ssh_upload_dir?: string;
+    lora_command?: string;
+  }) => Promise<{ success: boolean }>;
   startProcessing: () => Promise<{ success: boolean; error?: string }>;
   stopProcessing: () => Promise<{ success: boolean; error?: string }>;
   onStatusUpdate: (callback: (payload: { serverStatus: Record<string, { pending: number; running: number }>; processedImages: number }) => void) => void;
@@ -18,6 +34,9 @@ type Api = {
   vastDestroyInstance: (instanceId: number) => Promise<{ success: boolean }>;
   vastRefreshCosts: () => Promise<unknown[]>;
   vastExportCosts: () => Promise<string>;
+  getLoraOptions: () => Promise<string[]>;
+  selectFolder: (initialPath?: string) => Promise<string | null>;
+  selectFile: (initialPath?: string, filters?: { name: string; extensions: string[] }[]) => Promise<string | null>;
   logToFile: (level: string, message: string) => Promise<{ success: boolean }>;
 };
 

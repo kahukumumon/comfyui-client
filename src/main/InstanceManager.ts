@@ -1,12 +1,19 @@
 import { EventEmitter } from "events";
 import { VastAPIClient } from "./VastAPIClient";
 import { SSHManager } from "./SSHManager";
-import { VastInstance } from "../shared/types";
+import { VastInstance, VastInstanceCreateResponse } from "../shared/types";
 
 export interface InstanceManagerOptions {
   comfyUiStartCommand?: string;
   comfyUiStopCommand?: string;
 }
+
+// テンプレート情報
+const TEMPLATE_ID = 325864;
+const TEMPLATE_NAME = "ComfyUI";
+const IMAGE = "vastai/comfy";
+const TAG = "@vastai-automatic-tag";
+const DISK_SIZE = 100; // GB
 
 export class InstanceManager extends EventEmitter {
   private client: VastAPIClient;
@@ -24,10 +31,17 @@ export class InstanceManager extends EventEmitter {
     return this.client.listInstances();
   }
 
-  async startInstance(templateId: number | string, opts: Record<string, unknown> = {}): Promise<VastInstance> {
-    const instance = await this.client.createInstance(templateId, opts);
-    this.emit("instance-started", instance);
-    return instance;
+  async startInstance(offerId: number | string, opts: Record<string, unknown> = {}): Promise<VastInstanceCreateResponse> {
+    const payload = {
+      template_id: TEMPLATE_ID,
+      image: `${IMAGE}:${TAG}`,
+      disk: DISK_SIZE,
+      label: `${TEMPLATE_NAME}_Instance_${Date.now()}`,
+      ...opts
+    };
+    const result = await this.client.createInstance(offerId, payload);
+    this.emit("instance-started", result);
+    return result;
   }
 
   async stopInstance(instanceId: number): Promise<void> {
@@ -60,5 +74,17 @@ export class InstanceManager extends EventEmitter {
     const cmd = this.options.comfyUiStopCommand ?? "pkill -f ComfyUI";
     await this.sshManager.execCommand(cmd);
     this.emit("comfyui-stopped");
+  }
+
+  async execCommand(command: string): Promise<string> {
+    return this.sshManager.execCommand(command);
+  }
+
+  async uploadFile(localPath: string, remotePath: string): Promise<void> {
+    await this.sshManager.uploadFile(localPath, remotePath);
+  }
+
+  disconnect(): void {
+    this.sshManager.disconnect();
   }
 }

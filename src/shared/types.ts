@@ -8,6 +8,9 @@ export interface Config {
   workflow: string;
   loop: number;
   servers: ServerConfig[];
+  lora_selections?: string[];
+  ssh_upload_dir?: string;
+  lora_command?: string;
 }
 
 export interface QueueStatus {
@@ -55,18 +58,35 @@ export interface VastTemplateFilter {
 
 export interface VastTemplate {
   id: number;
+  machine_id?: number;
   gpu_name?: string;
   num_gpus?: number;
   gpu_ram?: number;
+  cpu_cores_effective?: number;
   cpu_cores?: number;
   cpu_ram?: number;
   hourly_cost?: number;
+  dph_total?: number;
+  dph_base?: number;
+  storage_cost?: number;
+  storage_total_cost?: number;
+  inet_down?: number;
+  inet_up?: number;
+  inet_down_cost?: number;
+  inet_up_cost?: number;
   dlperf?: number;
   reliability?: number;
   verification?: string;
   geolocation?: string;
   bundle_id?: number;
   rentable?: boolean;
+}
+
+export interface VastInstanceCreateResponse {
+  success: boolean;
+  new_contract: number;
+  instance_api_key: string;
+  instance?: VastInstance;
 }
 
 export interface CostHistory {

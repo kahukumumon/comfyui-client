@@ -1,4 +1,16 @@
 {
-    "input_dir": "C:\\Easywan22\\Input\\Load",
-    "workflow":"base.json"
+  "input_dir": "C:\\Users\\mixit\\Pictures\\consignment_new\\オーガズム",
+  "workflow": "C:\\data\\API.json",
+  "loop": 1,
+  "servers": [],
+  "lora_selections": [
+    "汎用挿入",
+    "手コキフェラ",
+    "美的ぶっかけ",
+    "デカパイズリ",
+    "アナルピストン",
+    "オーガズム"
+  ],
+  "ssh_upload_dir": "",
+  "lora_command": ""
 }

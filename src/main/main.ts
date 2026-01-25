@@ -1,7 +1,9 @@
 import path from "path";
 import fs from "fs";
+import os from "os";
 import { execFile } from "child_process";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import type { OpenDialogOptions } from "electron";
 import { AppLogger } from "./Logger";
 import { ComfyUIConfigManager } from "./ComfyUIConfigManager";
 import { ComfyUIMainCoordinator } from "./ComfyUIMainCoordinator";
@@ -11,7 +13,8 @@ import { SSHManager } from "./SSHManager";
 import { InstanceManager } from "./InstanceManager";
 import { CostTracker } from "./CostTracker";
 import { AutoWorkflowIntegration } from "./AutoWorkflowIntegration";
-import { Config, VastConfig } from "../shared/types";
+import { buildLoraDownloadScript, getLoraOptions } from "./LoraScriptBuilder";
+import { Config, VastConfig, VastInstance } from "../shared/types";
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -103,6 +106,87 @@ function getAutoIntegration(): AutoWorkflowIntegration {
   return autoIntegration;
 }
 
+function loadLoraOptions(): string[] {
+  return getLoraOptions();
+}
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+async function waitForInstanceReady(instanceId: number, timeoutMs = 10 * 60 * 1000): Promise<VastInstance> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const instance = await getVastClient().getInstance(instanceId);
+    if (instance?.public_ip && instance?.ssh_port) {
+      return instance;
+    }
+    await sleep(5000);
+  }
+  throw new Error(`Instance ${instanceId} did not become SSH ready within timeout`);
+}
+
+async function runLoraScriptOnInstance(instanceId: number): Promise<void> {
+  const config = configManager.loadConfig();
+  const selections = config.lora_selections ?? [];
+  if (selections.length === 0) {
+    logger.info("No Lora selections; skipping Lora script");
+    return;
+  }
+
+  const script = buildLoraDownloadScript(selections);
+  if (!script) {
+    logger.info("No Lora commands matched selections; skipping Lora script");
+    return;
+  }
+
+  const vastConfig = vastConfigManager.getConfig();
+  if (!vastConfig.sshPrivateKeyPath) {
+    throw new Error("SSH private key path is missing");
+  }
+  const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
+  const instance = await waitForInstanceReady(instanceId);
+  const host = instance.public_ip;
+  const port = instance.ssh_port;
+  if (!host || !port) {
+    throw new Error(`Instance ${instanceId} is missing SSH connection info`);
+  }
+  const manager = getInstanceManager();
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "comfyui-lora-"));
+  const localPath = path.join(tempDir, `lora_${instanceId}.sh`);
+  const remotePath = `/tmp/comfyui_lora_${instanceId}.sh`;
+
+  fs.writeFileSync(localPath, script, "utf-8");
+
+  try {
+    await manager.setupInstance(instance, {
+      host,
+      port,
+      username: "root",
+      privateKey
+    });
+    await manager.uploadFile(localPath, remotePath);
+    await manager.execCommand(`chmod +x ${remotePath}`);
+    await manager.execCommand(`bash ${remotePath}`);
+    await manager.execCommand(
+      "bash -lc \"pgrep -f ComfyUI >/dev/null || (cd ~/ComfyUI && nohup ./run.sh >/tmp/comfyui_run.log 2>&1 &)\""
+    );
+    try {
+      await manager.execCommand(
+        "bash -lc \"for i in {1..60}; do curl -sf http://127.0.0.1:8188/queue >/dev/null && exit 0; sleep 5; done; exit 1\""
+      );
+      logger.info(`ComfyUI ready on instance ${instanceId}`);
+    } catch (error) {
+      logger.warn(`ComfyUI readiness check failed on instance ${instanceId}: ${String(error)}`);
+    }
+    logger.info(`Lora script executed on instance ${instanceId}`);
+  } finally {
+    manager.disconnect();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
 coordinator.on("status", (payload) => {
   if (mainWindow) {
     mainWindow.webContents.send("status-update", payload);
@@ -133,6 +217,42 @@ app.whenReady().then(() => {
     logger.info("IPC save-config");
     configManager.saveConfig(config);
     return { success: true };
+  });
+
+  ipcMain.handle("get-lora-options", () => {
+    logger.info("IPC get-lora-options");
+    return loadLoraOptions();
+  });
+
+  ipcMain.handle("select-folder", async (_event, payload?: { initialPath?: string }) => {
+    logger.info("IPC select-folder");
+    const options: OpenDialogOptions = {
+      properties: ["openDirectory"],
+      defaultPath: payload?.initialPath || undefined
+    };
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0];
+  });
+
+  ipcMain.handle("select-file", async (_event, payload?: { initialPath?: string; filters?: OpenDialogOptions["filters"] }) => {
+    logger.info("IPC select-file");
+    const options: OpenDialogOptions = {
+      properties: ["openFile"],
+      defaultPath: payload?.initialPath || undefined,
+      filters: payload?.filters
+    };
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0];
   });
 
   ipcMain.handle("start-processing", async () => {
@@ -217,7 +337,16 @@ app.whenReady().then(() => {
     logger.info(`IPC vast-start-instance templateId=${String(templateId)}`);
     const manager = getInstanceManager();
     getAutoIntegration();
-    return manager.startInstance(templateId, opts ?? {});
+    const response = await manager.startInstance(templateId, opts ?? {});
+    const instanceId = Number(response.instance?.id ?? response.new_contract ?? 0);
+    if (instanceId) {
+      void runLoraScriptOnInstance(instanceId).catch((error) => {
+        logger.error(`Lora script failed for instance ${instanceId}: ${String(error)}`);
+      });
+    } else {
+      logger.warn("Instance ID missing; skipping Lora script");
+    }
+    return response;
   });
 
   ipcMain.handle("vast-stop-instance", async (_event, instanceId: number) => {

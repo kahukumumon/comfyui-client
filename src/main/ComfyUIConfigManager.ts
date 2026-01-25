@@ -53,5 +53,21 @@ export class ComfyUIConfigManager {
         throw new Error("server.url must be a string");
       }
     }
+    if (config.lora_selections !== undefined) {
+      if (!Array.isArray(config.lora_selections)) {
+        throw new Error("lora_selections must be an array");
+      }
+      for (const entry of config.lora_selections) {
+        if (typeof entry !== "string") {
+          throw new Error("lora_selections entries must be strings");
+        }
+      }
+    }
+    if (config.ssh_upload_dir !== undefined && typeof config.ssh_upload_dir !== "string") {
+      throw new Error("ssh_upload_dir must be a string");
+    }
+    if (config.lora_command !== undefined && typeof config.lora_command !== "string") {
+      throw new Error("lora_command must be a string");
+    }
   }
 }

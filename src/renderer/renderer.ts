@@ -3,11 +3,17 @@ const $ = (selector: string) => document.querySelector(selector) as HTMLElement 
 const inputDir = $("#input-dir") as HTMLInputElement;
 const workflow = $("#workflow") as HTMLInputElement;
 const loopInput = $("#loop") as HTMLInputElement;
+const sshUploadDir = $("#ssh-upload-dir") as HTMLInputElement;
+const sshUploadBrowse = $("#ssh-upload-browse") as HTMLButtonElement;
+const inputDirBrowse = $("#input-dir-browse") as HTMLButtonElement;
+const workflowBrowse = $("#workflow-browse") as HTMLButtonElement;
 const serverList = $("#server-list") as HTMLDivElement;
 const statusList = $("#status-list") as HTMLDivElement;
 const processedCount = $("#processed-count") as HTMLSpanElement;
 const logOutput = $("#log-output") as HTMLDivElement;
 const logFilter = $("#log-filter") as HTMLSelectElement;
+const loraList = $("#lora-list") as HTMLDivElement;
+const loraCommand = $("#lora-command") as HTMLTextAreaElement;
 
 const vastApiKey = $("#vast-api-key") as HTMLInputElement;
 const vastCostLimit = $("#vast-cost-limit") as HTMLInputElement;
@@ -35,6 +41,7 @@ const logLevelPriority: Record<string, number> = {
   warn: 30,
   error: 40
 };
+let loraSelections = new Set<string>();
 
 function setListState(container: HTMLElement, message: string): void {
   container.innerHTML = "";
@@ -42,6 +49,74 @@ function setListState(container: HTMLElement, message: string): void {
   item.className = "list-item";
   item.textContent = message;
   container.appendChild(item);
+}
+
+function syncLoraCheckboxes(): void {
+  if (!loraList) {
+    return;
+  }
+  for (const checkbox of Array.from(loraList.querySelectorAll("input[type='checkbox']"))) {
+    const input = checkbox as HTMLInputElement;
+    input.checked = loraSelections.has(input.value);
+  }
+}
+
+function renderLoraOptions(options: string[]): void {
+  if (!loraList) {
+    return;
+  }
+  loraList.innerHTML = "";
+  if (!options || options.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "lora-empty";
+    empty.textContent = "trigger_folder_names.txt is empty.";
+    loraList.appendChild(empty);
+    return;
+  }
+  for (const option of options) {
+    const label = document.createElement("label");
+    label.className = "lora-option";
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = option;
+    checkbox.checked = loraSelections.has(option);
+
+    const text = document.createElement("span");
+    text.textContent = option;
+
+    label.appendChild(checkbox);
+    label.appendChild(text);
+    loraList.appendChild(label);
+  }
+}
+
+function collectLoraSelections(): string[] {
+  if (!loraList) {
+    return Array.from(loraSelections);
+  }
+  return Array.from(loraList.querySelectorAll("input[type='checkbox']"))
+    .map((element) => element as HTMLInputElement)
+    .filter((input) => input.checked)
+    .map((input) => input.value.trim())
+    .filter(Boolean);
+}
+
+async function loadLoraOptions(): Promise<void> {
+  if (!loraList) {
+    return;
+  }
+  try {
+    const options = await window.api.getLoraOptions();
+    renderLoraOptions(options);
+  } catch (error) {
+    loraList.innerHTML = "";
+    const empty = document.createElement("div");
+    empty.className = "lora-empty";
+    empty.textContent = "Failed to load trigger_folder_names.txt";
+    loraList.appendChild(empty);
+    appendLog({ level: "error", message: `Lora list load failed: ${String(error)}` });
+  }
 }
 
 for (const tabButton of Array.from(tabs)) {
@@ -87,11 +162,15 @@ async function loadConfig(): Promise<void> {
   inputDir.value = config.input_dir ?? "";
   workflow.value = config.workflow ?? "";
   loopInput.value = String(config.loop ?? 1);
+  loraSelections = new Set(config.lora_selections ?? []);
+  sshUploadDir.value = config.ssh_upload_dir ?? "";
+  loraCommand.value = config.lora_command ?? "";
 
   serverList.innerHTML = "";
   for (const server of config.servers ?? []) {
     serverList.appendChild(createServerRow(server));
   }
+  syncLoraCheckboxes();
 }
 
 async function saveConfig(): Promise<void> {
@@ -106,7 +185,10 @@ async function saveConfig(): Promise<void> {
     input_dir: inputDir.value,
     workflow: workflow.value,
     loop: Number(loopInput.value || 1),
-    servers
+    servers,
+    lora_selections: collectLoraSelections(),
+    ssh_upload_dir: sshUploadDir.value,
+    lora_command: loraCommand.value
   });
   appendLog({ level: "info", message: "Config saved" });
 }
@@ -206,7 +288,14 @@ async function refreshTemplates(query?: string): Promise<void> {
     }
 
     type VastTemplateLike = Record<string, unknown>;
-    const templates = (await window.api.vastListTemplates({ gpuName, rentable: true })) as VastTemplateLike[];
+    const templatesResult = (await window.api.vastListTemplates({ gpuName, rentable: true })) as
+      | VastTemplateLike[]
+      | { offers?: VastTemplateLike[] };
+    const templates = Array.isArray(templatesResult)
+      ? templatesResult
+      : Array.isArray(templatesResult?.offers)
+        ? templatesResult.offers
+        : [];
     let filtered = templates.filter((template) => Boolean(template["rentable"]));
     if (filterValue !== "all") {
       const filterValueLower = filterValue.toLowerCase();
@@ -238,7 +327,8 @@ async function refreshTemplates(query?: string): Promise<void> {
       const subtitle = document.createElement("div");
       subtitle.className = "template-card-subtitle";
       const templateId = template["id"] ?? template["bundle_id"] ?? template["ask_contract_id"] ?? "";
-      subtitle.textContent = templateId ? `ID ${templateId}` : "ID -";
+      const machineId = template["machine_id"] ?? "";
+      subtitle.textContent = machineId ? `machine_id ${machineId}` : "machine_id -";
 
       header.appendChild(title);
       header.appendChild(subtitle);
@@ -257,13 +347,34 @@ async function refreshTemplates(query?: string): Promise<void> {
         return undefined;
       };
 
-      const formatValue = (value: unknown): string => {
+      const formatTrimmed = (num: number, fractionDigits = 4): string => {
+        const fixed = num.toFixed(fractionDigits);
+        return fixed.replace(/\.?0+$/, "");
+      };
+
+      const formatValue = (value: unknown, metricKey?: string): string => {
         if (value === undefined || value === null || value === "") {
           return "-";
         }
         if (typeof value === "number" && Number.isFinite(value)) {
-          const fixed = value.toFixed(4);
-          return fixed.replace(/\.?0+$/, "");
+          switch (metricKey) {
+            case "cpu_cores_effective":
+              return String(Math.floor(value));
+            case "cpu_ram": {
+              const gb = value / 1000;
+              return `${formatTrimmed(gb, 2)}GB`;
+            }
+            case "inet_down":
+            case "inet_up":
+              return `${Math.round(value).toLocaleString("en-US")} Mbps`;
+            case "inet_up_cost":
+            case "inet_down_cost": {
+              const perGb = value * 1000;
+              return `$${formatTrimmed(perGb, 4)} /GB`;
+            }
+            default:
+              return `$${formatTrimmed(value, 4)} /時`;
+          }
         }
         return String(value);
       };
@@ -272,7 +383,9 @@ async function refreshTemplates(query?: string): Promise<void> {
         leftLabel: string,
         leftValue: unknown,
         rightLabel: string,
-        rightValue: unknown
+        rightValue: unknown,
+        leftMetricKey?: string,
+        rightMetricKey?: string
       ): void => {
         const row = document.createElement("tr");
 
@@ -282,7 +395,7 @@ async function refreshTemplates(query?: string): Promise<void> {
 
         const leftValueCell = document.createElement("td");
         leftValueCell.className = "value";
-        leftValueCell.textContent = formatValue(leftValue);
+        leftValueCell.textContent = formatValue(leftValue, leftMetricKey);
 
         const rightLabelCell = document.createElement("td");
         rightLabelCell.className = "label";
@@ -290,39 +403,84 @@ async function refreshTemplates(query?: string): Promise<void> {
 
         const rightValueCell = document.createElement("td");
         rightValueCell.className = "value";
-        rightValueCell.textContent = formatValue(rightValue);
+        rightValueCell.textContent = formatValue(rightValue, rightMetricKey);
+
+        const actionCell = document.createElement("td");
+        actionCell.className = "action";
 
         row.appendChild(leftLabelCell);
         row.appendChild(leftValueCell);
         row.appendChild(rightLabelCell);
         row.appendChild(rightValueCell);
+        row.appendChild(actionCell);
         table.appendChild(row);
       };
 
       addRow(
         "cpu_cores_effective",
         getMetric(["cpu_cores_effective"]),
-        "gpuCostPerHour[$/時]",
-        getMetric(["dph_total"])
+        "gpuCostPerHour",
+        getMetric(["dph_base"]),
+        "cpu_cores_effective",
+        "dph_base"
       );
       addRow(
         "cpu_ram",
         getMetric(["cpu_ram"]),
-        "diskHour[$/時]",
-        getMetric(["storage_cost"])
+        "diskHour",
+        getMetric(["storage_total_cost"]),
+        "cpu_ram",
+        "storage_total_cost"
       );
       addRow(
         "inet_down",
         getMetric(["inet_down"]),
-        "internet_up_cost_per_tb[$/TB]",
-        getMetric(["inet_up_cost"])
+        "internet_up_cost_per_gb",
+        getMetric(["inet_up_cost"]),
+        "inet_down",
+        "inet_up_cost"
       );
       addRow(
         "inet_up",
         getMetric(["inet_up"]),
-        "internet_down_cost_per_tb[$/TB]",
-        getMetric(["inet_down_cost"])
+        "internet_down_cost_per_gb",
+        getMetric(["inet_down_cost"]),
+        "inet_up",
+        "inet_down_cost"
       );
+
+      const startButton = document.createElement("button");
+      startButton.className = "primary template-start";
+      startButton.textContent = "起動";
+      const templateIdValue = String(templateId ?? "").trim();
+      if (!templateIdValue) {
+        startButton.disabled = true;
+        startButton.title = "IDがありません";
+      } else {
+        startButton.addEventListener("click", async () => {
+          appendLog({ level: "debug", message: `Clicked: Start Template id=${templateIdValue}` });
+          try {
+            await window.api.vastStartInstance(templateIdValue);
+            appendLog({ level: "info", message: `Instance start requested: ${templateIdValue}` });
+            await refreshInstances();
+          } catch (error) {
+            appendLog({ level: "error", message: `Start template failed: ${String(error)}` });
+          }
+        });
+      }
+
+      const actionRow = document.createElement("tr");
+      for (let index = 0; index < 4; index += 1) {
+        const cell = document.createElement("td");
+        cell.className = index % 2 === 0 ? "label" : "value";
+        cell.textContent = "";
+        actionRow.appendChild(cell);
+      }
+      const actionCell = document.createElement("td");
+      actionCell.className = "action";
+      actionCell.appendChild(startButton);
+      actionRow.appendChild(actionCell);
+      table.appendChild(actionRow);
 
       item.appendChild(table);
       vastTemplates.appendChild(item);
@@ -365,6 +523,29 @@ $("#save-config")?.addEventListener("click", async () => {
   await saveConfig();
 });
 
+sshUploadBrowse?.addEventListener("click", async () => {
+  const selected = await window.api.selectFolder(sshUploadDir.value.trim() || undefined);
+  if (selected) {
+    sshUploadDir.value = selected;
+  }
+});
+
+inputDirBrowse?.addEventListener("click", async () => {
+  const selected = await window.api.selectFolder(inputDir.value.trim() || undefined);
+  if (selected) {
+    inputDir.value = selected;
+  }
+});
+
+workflowBrowse?.addEventListener("click", async () => {
+  const selected = await window.api.selectFile(workflow.value.trim() || undefined, [
+    { name: "JSON", extensions: ["json"] }
+  ]);
+  if (selected) {
+    workflow.value = selected;
+  }
+});
+
 $("#start-processing")?.addEventListener("click", async () => {
   const result = await window.api.startProcessing();
   if (!result.success) {
@@ -388,7 +569,6 @@ $("#vast-save")?.addEventListener("click", async () => {
   });
   appendLog({ level: "info", message: "Vast config saved" });
   await refreshInstances();
-  await refreshTemplates();
   await refreshCosts();
 });
 
@@ -478,8 +658,9 @@ logFilter?.addEventListener("change", () => {
   renderLogs();
 });
 
-void loadConfig();
+void (async () => {
+  await loadConfig();
+  await loadLoraOptions();
+})();
 void loadVastConfig();
 void refreshInstances();
-void refreshTemplates();
-void refreshCosts();

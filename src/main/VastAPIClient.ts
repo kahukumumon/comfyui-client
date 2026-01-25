@@ -1,6 +1,6 @@
 import axios, { AxiosInstance } from "axios";
 import { VAST_API_BASE_URL, HTTP_TIMEOUT_MS } from "../shared/constants";
-import { VastInstance, VastTemplate, VastTemplateFilter, CostHistory } from "../shared/types";
+import { VastInstance, VastTemplate, VastTemplateFilter, CostHistory, VastInstanceCreateResponse } from "../shared/types";
 import { AppLogger } from "./Logger";
 
 export class VastAPIClient {
@@ -12,8 +12,8 @@ export class VastAPIClient {
     this.api = axios.create({
       baseURL: VAST_API_BASE_URL,
       timeout: HTTP_TIMEOUT_MS,
-      params: {
-        api_key: apiKey
+      headers: {
+        Authorization: `Bearer ${apiKey}`
       }
     });
 
@@ -67,92 +67,44 @@ export class VastAPIClient {
   }
 
   async listTemplates(filters: VastTemplateFilter = {}): Promise<VastTemplate[]> {
-    const baseQuery: Record<string, unknown> = {
-      gpu_name: {
-        in: [
-          "RTX 4080",
-          "RTX 4080S",
-          "RTX 4090",
-          "RTX 4090D",
-          "RTX 5080",
-          "RTX 5090"
-        ]
-      },
-      disk_space: {
-        gte: 100
-      },
-      allocated_storage: 100,
-      duration: {
-        gte: 259200
-      },
-      rentable: {
-        eq: true
-      },
-      verified: {
-        eq: true
-      },
-      cpu_ram: {
-        gte: 40000
-      },
-      inet_down: {
-        gte: 500
-      },
-      inet_up: {
-        gte: 500
-      },
-      reliability2: {
-        gte: 0.9
-      },
-      num_gpus: {
-        gte: 1,
-        lte: 1
-      },
-      inet_down_cost: {
-        lte: 0.001
-      },
-      inet_up_cost: {
-        lte: 0.001
-      },
-      image_tag: {
-        eq: "vastai/comfy:@vastai-automatic-tag"
-      },
-      direct_port_count: {
-        gte: 2
-      },
-      cuda_max_good: {
-        gte: 12.4
-      },
-      compute_cap: {
-        gte: 750
-      },
-      order: [
-        ["dph_total", "asc"],
-        ["total_flops", "asc"]
-      ],
-      sort_option: {
-        "0": ["dph_total", "asc"],
-        "1": ["total_flops", "asc"]
-      },
+    const body: Record<string, unknown> = {
       limit: 192,
-      resource_type: "gpu"
+      type: "on-demand",
+      verified: { eq: true },
+      rented: { eq: false },
+      num_gpus: { eq: 1 }
     };
-
-    const query: Record<string, unknown> = { ...baseQuery };
+    if (filters.rentable !== false) {
+      body.rentable = { eq: true };
+    }
     const gpuName = filters.gpuName?.trim();
     if (gpuName) {
-      query.gpu_name = { eq: gpuName };
+      body.gpu_name = { eq: gpuName };
     }
-    const params = Object.keys(query).length > 0 ? { q: JSON.stringify(query) } : undefined;
-    const response = await this.api.get("/bundles", { params });
-    const offers = response.data?.offers ?? response.data ?? [];
+    const response = await this.api.post("/bundles/", body);
+    const offers = Array.isArray(response.data?.offers)
+      ? response.data.offers
+      : Array.isArray(response.data)
+        ? response.data
+        : [];
     return offers.map((offer: Record<string, unknown>) => ({
       id: Number(offer.id ?? offer.ask_contract_id ?? offer.bundle_id ?? 0),
+      machine_id: offer.machine_id as number | undefined,
       gpu_name: offer.gpu_name as string | undefined,
       num_gpus: offer.num_gpus as number | undefined,
       gpu_ram: offer.gpu_ram as number | undefined,
+      cpu_cores_effective: offer.cpu_cores_effective as number | undefined,
       cpu_cores: offer.cpu_cores as number | undefined,
       cpu_ram: offer.cpu_ram as number | undefined,
-      hourly_cost: offer.dph_total as number | undefined,
+      hourly_cost: offer.dph_base as number | undefined,
+      dph_total: offer.dph_total as number | undefined,
+      dph_base: offer.dph_base as number | undefined,
+      storage_cost: offer.storage_cost as number | undefined,
+      storage_total_cost: offer.storage_total_cost as number | undefined,
+      inet_down: offer.inet_down as number | undefined,
+      inet_up: offer.inet_up as number | undefined,
+      inet_down_cost: offer.inet_down_cost as number | undefined,
+      inet_up_cost: offer.inet_up_cost as number | undefined,
       dlperf: offer.dlperf as number | undefined,
       reliability: offer.reliability as number | undefined,
       verification: offer.verification as string | undefined,
@@ -163,34 +115,34 @@ export class VastAPIClient {
   }
 
   async listInstances(): Promise<VastInstance[]> {
-    const response = await this.api.get("/instances");
+    const response = await this.api.get("/instances/");
     return response.data?.instances ?? response.data ?? [];
   }
 
-  async createInstance(templateId: number | string, opts: Record<string, unknown> = {}): Promise<VastInstance> {
-    const response = await this.api.post("/instances", { template_id: templateId, ...opts });
-    return response.data as VastInstance;
+  async createInstance(templateId: number | string, opts: Record<string, unknown> = {}): Promise<VastInstanceCreateResponse> {
+    const response = await this.api.put(`/asks/${templateId}/`, { template_id: templateId, ...opts });
+    return response.data as VastInstanceCreateResponse;
   }
 
   async getInstance(instanceId: number): Promise<VastInstance> {
-    const response = await this.api.get(`/instances/${instanceId}`);
-    return response.data as VastInstance;
+    const response = await this.api.get(`/instances/${instanceId}/`);
+    return response.data?.instances ?? response.data;
   }
 
   async stopInstance(instanceId: number): Promise<void> {
-    await this.api.post(`/instances/${instanceId}/stop`);
+    await this.api.post(`/instances/${instanceId}/stop/`);
   }
 
   async destroyInstance(instanceId: number): Promise<void> {
-    await this.api.delete(`/instances/${instanceId}`);
+    await this.api.delete(`/instances/${instanceId}/`);
   }
 
   async getCostHistory(): Promise<CostHistory[]> {
-    const response = await this.api.get("/costs");
+    const response = await this.api.get("/costs/");
     return response.data?.costs ?? response.data ?? [];
   }
 
   async registerSshKey(publicKey: string): Promise<void> {
-    await this.api.post("/ssh_keys", { key: publicKey });
+    await this.api.post("/ssh/", { ssh_key: publicKey });
   }
 }
