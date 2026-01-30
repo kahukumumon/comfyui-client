@@ -69,5 +69,8 @@ export class ComfyUIConfigManager {
     if (config.lora_command !== undefined && typeof config.lora_command !== "string") {
       throw new Error("lora_command must be a string");
     }
+    if (config.civitai_api_key !== undefined && typeof config.civitai_api_key !== "string") {
+      throw new Error("civitai_api_key must be a string");
+    }
   }
 }

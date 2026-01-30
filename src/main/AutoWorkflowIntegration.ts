@@ -21,13 +21,13 @@ export class AutoWorkflowIntegration extends EventEmitter {
   }
 
   register(): void {
-    this.instanceManager.on("instance-started", (instance) => {
+    this.instanceManager.on("instance-ready", (instance) => {
       if (!instance.public_ip || !instance.ssh_port) {
         return;
       }
       const server: ServerConfig = {
         id: `vast-${instance.id}`,
-        url: `http://${instance.public_ip}:8188`
+        url: `http://${instance.public_ip}:8080`
       };
       const config = this.configManager.loadConfig();
       const servers = config.servers.filter((s) => s.id !== server.id);

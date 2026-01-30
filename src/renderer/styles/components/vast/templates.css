@@ -1,0 +1,43 @@
+.template-card {
+  gap: 12px;
+}
+
+.template-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.template-card-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.template-card-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.template-start {
+  width: 100%;
+}
+
+.templates-header {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.template-actions {
+  margin: 16px 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.template-actions input {
+  grid-column: 1 / -1;
+}

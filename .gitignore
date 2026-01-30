@@ -7,3 +7,8 @@ node_modules
 dist
 logs
 .vscode
+send_file
+/*.json
+develop_info
+check_script
+.venv

@@ -1,3 +1,5 @@
+// API型定義（型はshared/types.tsに定義）
+
 type Api = {
   getConfig: () => Promise<{
     input_dir: string;
@@ -7,6 +9,7 @@ type Api = {
     lora_selections?: string[];
     ssh_upload_dir?: string;
     lora_command?: string;
+    civitai_api_key?: string;
   }>;
   saveConfig: (config: {
     input_dir: string;
@@ -16,6 +19,7 @@ type Api = {
     lora_selections?: string[];
     ssh_upload_dir?: string;
     lora_command?: string;
+    civitai_api_key?: string;
   }) => Promise<{ success: boolean }>;
   startProcessing: () => Promise<{ success: boolean; error?: string }>;
   stopProcessing: () => Promise<{ success: boolean; error?: string }>;
@@ -27,12 +31,12 @@ type Api = {
   vastValidateKey: () => Promise<{ success: boolean }>;
   vastGenerateSshKey: () => Promise<{ publicKey: string; privateKeyPath: string }>;
   vastRegisterSshKey: () => Promise<{ success: boolean }>;
-  vastListTemplates: (filters?: { gpuName?: string; rentable?: boolean }) => Promise<unknown[]>;
-  vastListInstances: () => Promise<unknown[]>;
+  vastListTemplates: (filters?: { gpuName?: string; rentable?: boolean }) => Promise<import("../shared/types").VastTemplate[]>;
+  vastListInstances: () => Promise<import("../shared/types").VastInstance[]>;
   vastStartInstance: (templateId: number | string, opts?: Record<string, unknown>) => Promise<unknown>;
   vastStopInstance: (instanceId: number) => Promise<{ success: boolean }>;
   vastDestroyInstance: (instanceId: number) => Promise<{ success: boolean }>;
-  vastRefreshCosts: () => Promise<unknown[]>;
+  vastRefreshCosts: () => Promise<import("../shared/types").CostHistory[]>;
   vastExportCosts: () => Promise<string>;
   getLoraOptions: () => Promise<string[]>;
   selectFolder: (initialPath?: string) => Promise<string | null>;

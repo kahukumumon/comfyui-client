@@ -1,0 +1,10 @@
+:root {
+  --bg: #f0efe9;
+  --panel: #ffffff;
+  --ink: #1e1b16;
+  --muted: #6b645c;
+  --accent: #ff7848;
+  --accent-dark: #d8572b;
+  --shadow: 0 18px 40px rgba(30, 27, 22, 0.12);
+  --radius: 18px;
+}

@@ -1,6 +1,5 @@
 import path from "path";
 import fs from "fs";
-import os from "os";
 import { execFile } from "child_process";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import type { OpenDialogOptions } from "electron";
@@ -14,7 +13,7 @@ import { InstanceManager } from "./InstanceManager";
 import { CostTracker } from "./CostTracker";
 import { AutoWorkflowIntegration } from "./AutoWorkflowIntegration";
 import { buildLoraDownloadScript, getLoraOptions } from "./LoraScriptBuilder";
-import { Config, VastConfig, VastInstance } from "../shared/types";
+import { Config, VastConfig } from "../shared/types";
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -34,7 +33,10 @@ function createWindow(): void {
     width: 1200,
     height: 800,
     webPreferences: {
-      preload: path.join(__dirname, "preload.js")
+      preload: path.join(__dirname, "preload.js"),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false
     }
   });
 
@@ -86,7 +88,7 @@ function generateSshKeyPair(): Promise<{ publicKey: string; privateKeyPath: stri
 function getInstanceManager(): InstanceManager {
   if (!instanceManager) {
     const client = getVastClient();
-    instanceManager = new InstanceManager(client, new SSHManager());
+    instanceManager = new InstanceManager(client, new SSHManager(logger), {}, logger);
   }
   return instanceManager;
 }
@@ -110,80 +112,36 @@ function loadLoraOptions(): string[] {
   return getLoraOptions();
 }
 
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
-async function waitForInstanceReady(instanceId: number, timeoutMs = 10 * 60 * 1000): Promise<VastInstance> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    const instance = await getVastClient().getInstance(instanceId);
-    if (instance?.public_ip && instance?.ssh_port) {
-      return instance;
-    }
-    await sleep(5000);
-  }
-  throw new Error(`Instance ${instanceId} did not become SSH ready within timeout`);
-}
-
-async function runLoraScriptOnInstance(instanceId: number): Promise<void> {
-  const config = configManager.loadConfig();
-  const selections = config.lora_selections ?? [];
-  if (selections.length === 0) {
-    logger.info("No Lora selections; skipping Lora script");
-    return;
-  }
-
-  const script = buildLoraDownloadScript(selections);
-  if (!script) {
-    logger.info("No Lora commands matched selections; skipping Lora script");
-    return;
-  }
-
-  const vastConfig = vastConfigManager.getConfig();
-  if (!vastConfig.sshPrivateKeyPath) {
-    throw new Error("SSH private key path is missing");
-  }
-  const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
-  const instance = await waitForInstanceReady(instanceId);
-  const host = instance.public_ip;
-  const port = instance.ssh_port;
-  if (!host || !port) {
-    throw new Error(`Instance ${instanceId} is missing SSH connection info`);
-  }
-  const manager = getInstanceManager();
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "comfyui-lora-"));
-  const localPath = path.join(tempDir, `lora_${instanceId}.sh`);
-  const remotePath = `/tmp/comfyui_lora_${instanceId}.sh`;
-
-  fs.writeFileSync(localPath, script, "utf-8");
-
+async function runVastSetupOnInstance(instanceId: number): Promise<void> {
+  logger.info(`runVastSetupOnInstance called for instance ${instanceId}`);
   try {
-    await manager.setupInstance(instance, {
-      host,
-      port,
-      username: "root",
+    const config = configManager.loadConfig();
+    logger.info(`Config loaded: ssh_upload_dir=${config.ssh_upload_dir}, civitai_api_key=${config.civitai_api_key ? 'set' : 'not set'}`);
+    const selections = config.lora_selections ?? [];
+    logger.info(`Lora selections: ${selections.length} items`);
+    const script = buildLoraDownloadScript(selections);
+    logger.info(`Lora script generated: ${script.length} bytes`);
+
+    const vastConfig = vastConfigManager.getConfig();
+    logger.info(`Vast config loaded: sshPrivateKeyPath=${vastConfig.sshPrivateKeyPath}`);
+    if (!vastConfig.sshPrivateKeyPath) {
+      throw new Error("SSH private key path is missing");
+    }
+    const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
+    logger.info(`SSH private key read: ${privateKey.length} bytes`);
+    const manager = getInstanceManager();
+    logger.info(`Calling manager.runVastSetup for instance ${instanceId}...`);
+    await manager.runVastSetup(instanceId, {
+      sshUploadDir: config.ssh_upload_dir,
+      civitaiApiKey: config.civitai_api_key,
+      runCommands: config.lora_command,
+      loraScript: script,
       privateKey
     });
-    await manager.uploadFile(localPath, remotePath);
-    await manager.execCommand(`chmod +x ${remotePath}`);
-    await manager.execCommand(`bash ${remotePath}`);
-    await manager.execCommand(
-      "bash -lc \"pgrep -f ComfyUI >/dev/null || (cd ~/ComfyUI && nohup ./run.sh >/tmp/comfyui_run.log 2>&1 &)\""
-    );
-    try {
-      await manager.execCommand(
-        "bash -lc \"for i in {1..60}; do curl -sf http://127.0.0.1:8188/queue >/dev/null && exit 0; sleep 5; done; exit 1\""
-      );
-      logger.info(`ComfyUI ready on instance ${instanceId}`);
-    } catch (error) {
-      logger.warn(`ComfyUI readiness check failed on instance ${instanceId}: ${String(error)}`);
-    }
-    logger.info(`Lora script executed on instance ${instanceId}`);
-  } finally {
-    manager.disconnect();
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    logger.info(`runVastSetup completed for instance ${instanceId}`);
+  } catch (error) {
+    logger.error(`runVastSetupOnInstance error for instance ${instanceId}: ${error}`);
+    throw error;
   }
 }
 
@@ -338,14 +296,30 @@ app.whenReady().then(() => {
     const manager = getInstanceManager();
     getAutoIntegration();
     const response = await manager.startInstance(templateId, opts ?? {});
+
+    // デバッグ用：レスポンス全体をログ出力
+    logger.info(`Response structure: ${JSON.stringify({
+      hasInstance: !!response.instance,
+      instanceId: response.instance?.id,
+      newContract: response.new_contract,
+      success: response.success
+    })}`);
+
+    // instanceIdを取得（response.instance.idがなければnew_contractを使用）
     const instanceId = Number(response.instance?.id ?? response.new_contract ?? 0);
-    if (instanceId) {
-      void runLoraScriptOnInstance(instanceId).catch((error) => {
-        logger.error(`Lora script failed for instance ${instanceId}: ${String(error)}`);
-      });
-    } else {
-      logger.warn("Instance ID missing; skipping Lora script");
+
+    if (!instanceId) {
+      logger.error(`Failed to extract instanceId from response. new_contract=${response.new_contract}, instance.id=${response.instance?.id}`);
+      return response;
     }
+
+    logger.info(`Instance ${instanceId} started. Running Vast setup...`);
+
+    // 非同期でセットアップ実行（エラーはログだけ出して完了を待たない）
+    runVastSetupOnInstance(instanceId).catch((error) => {
+      logger.error(`Vast setup failed for instance ${instanceId}: ${String(error)}`);
+    });
+
     return response;
   });
 

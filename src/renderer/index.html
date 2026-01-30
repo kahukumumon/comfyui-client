@@ -44,6 +44,9 @@
                 <button id="ssh-upload-browse" class="ghost" type="button">Browse</button>
               </div>
 
+              <label>Civitai API Key</label>
+              <input id="civitai-api-key" type="password" placeholder="civitai_api_key" />
+
               <label>Loop Count</label>
               <input id="loop" type="number" min="1" />
 
@@ -134,7 +137,7 @@
 
           <section class="panel">
             <div class="templates-header">
-              <h2>Templates</h2>
+              <h2>Instance Search</h2>
               <select id="vast-gpu-filter">
                 <option value="all">All GPUs</option>
                 <option value="RTX 4080">RTX 4080 (1x)</option>
@@ -145,11 +148,6 @@
                 <option value="RTX 5090">RTX 5090 (1x)</option>
               </select>
               <button id="vast-refresh-templates" class="ghost">Refresh</button>
-            </div>
-            <div class="template-actions">
-              <label>Template ID</label>
-              <input id="vast-template-id" type="text" placeholder="365907ff85077738bce82a3156d65518" />
-              <button id="vast-start-template" class="primary">Start Template</button>
             </div>
             <div id="vast-templates" class="list"></div>
           </section>
@@ -168,6 +166,6 @@
       </main>
     </div>
 
-    <script src="renderer.js"></script>
+    <script type="module" src="renderer.js"></script>
   </body>
 </html>

@@ -11,6 +11,7 @@ export interface Config {
   lora_selections?: string[];
   ssh_upload_dir?: string;
   lora_command?: string;
+  civitai_api_key?: string;
 }
 
 export interface QueueStatus {
@@ -35,6 +36,8 @@ export interface ModelLoaderGroup {
 
 export type ExtraPngInfo = Record<string, unknown>;
 
+export type LogEntry = { level: string; message: string };
+
 export interface VastConfig {
   apiKey: string;
   costLimitUsd: number;
@@ -45,10 +48,17 @@ export interface VastConfig {
 
 export interface VastInstance {
   id: number;
+  machine_id?: number;
   status: string;
   hostname?: string;
   public_ip?: string;
+  ssh_host?: string;
   ssh_port?: number;
+  total_hour?: number;
+  totalHour?: number;
+  uptime_seconds?: number;
+  disk?: number;
+  hourly_cost?: number;
 }
 
 export interface VastTemplateFilter {
@@ -61,6 +71,7 @@ export interface VastTemplate {
   machine_id?: number;
   gpu_name?: string;
   num_gpus?: number;
+  gpus?: number;
   gpu_ram?: number;
   cpu_cores_effective?: number;
   cpu_cores?: number;
@@ -79,6 +90,7 @@ export interface VastTemplate {
   verification?: string;
   geolocation?: string;
   bundle_id?: number;
+  ask_contract_id?: number;
   rentable?: boolean;
 }
 

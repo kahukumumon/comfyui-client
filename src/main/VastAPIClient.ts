@@ -116,7 +116,24 @@ export class VastAPIClient {
 
   async listInstances(): Promise<VastInstance[]> {
     const response = await this.api.get("/instances/");
-    return response.data?.instances ?? response.data ?? [];
+    const instances = response.data?.instances ?? response.data ?? [];
+    return instances.map((instance: Record<string, unknown>) => {
+      const nestedInstance = instance.instance as Record<string, unknown> | undefined;
+      const nestedSearch = instance.search as Record<string, unknown> | undefined;
+      return {
+        id: Number(instance.id ?? 0),
+        machine_id: instance.machine_id as number | undefined,
+        status: String(instance.status ?? ""),
+        hostname: instance.hostname as string | undefined,
+        public_ip: instance.public_ipaddr as string | undefined,
+        ssh_host: instance.ssh_host as string | undefined,
+        ssh_port: instance.ssh_port as number | undefined,
+        total_hour: nestedInstance?.totalHour ?? nestedSearch?.totalHour ?? instance.total_hour ?? instance.totalHour as number | undefined,
+        uptime_seconds: instance.uptime_seconds ?? instance.uptimeSeconds as number | undefined,
+        disk: instance.disk as number | undefined,
+        hourly_cost: nestedInstance?.gpuCostPerHour ?? instance.hourly_cost ?? instance.hourlyCost as number | undefined
+      };
+    });
   }
 
   async createInstance(templateId: number | string, opts: Record<string, unknown> = {}): Promise<VastInstanceCreateResponse> {
@@ -126,7 +143,22 @@ export class VastAPIClient {
 
   async getInstance(instanceId: number): Promise<VastInstance> {
     const response = await this.api.get(`/instances/${instanceId}/`);
-    return response.data?.instances ?? response.data;
+    const instance = response.data?.instances ?? response.data;
+    const nestedInstance = instance.instance as Record<string, unknown> | undefined;
+    const nestedSearch = instance.search as Record<string, unknown> | undefined;
+    return {
+      id: Number(instance.id ?? 0),
+      machine_id: instance.machine_id as number | undefined,
+      status: String(instance.status ?? ""),
+      hostname: instance.hostname as string | undefined,
+      public_ip: instance.public_ipaddr as string | undefined,
+      ssh_host: instance.ssh_host as string | undefined,
+      ssh_port: instance.ssh_port as number | undefined,
+      total_hour: nestedInstance?.totalHour ?? nestedSearch?.totalHour ?? instance.total_hour ?? instance.totalHour as number | undefined,
+      uptime_seconds: instance.uptime_seconds ?? instance.uptimeSeconds as number | undefined,
+      disk: instance.disk as number | undefined,
+      hourly_cost: nestedInstance?.gpuCostPerHour ?? instance.hourly_cost ?? instance.hourlyCost as number | undefined
+    };
   }
 
   async stopInstance(instanceId: number): Promise<void> {
