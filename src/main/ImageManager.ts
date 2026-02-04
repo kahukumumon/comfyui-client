@@ -6,18 +6,34 @@ import { glob } from "glob";
 import { SUPPORTED_IMAGE_EXTENSIONS, HTTP_TIMEOUT_MS } from "../shared/constants";
 
 export class ImageManager {
+  constructor(private logger?: { debug: (msg: string) => void; info: (msg: string) => void }) {}
+
   async collectImages(inputDir: string): Promise<string[]> {
+    // globはWindowsでもスラッシュ形式を期待する
+    const normalizedDir = inputDir.replace(/\\/g, "/");
     const patterns = SUPPORTED_IMAGE_EXTENSIONS.map((ext) =>
-      path.join(inputDir, "**", `*${ext}`)
+      `${normalizedDir}/**/*${ext}`
     );
+
+    this.logger?.debug(`Searching images in: ${inputDir}`);
+    this.logger?.debug(`Glob patterns: ${JSON.stringify(patterns)}`);
+
     const results = new Set<string>();
     for (const pattern of patterns) {
-      const matches = await glob(pattern, { nodir: true });
+      this.logger?.debug(`Executing glob pattern: ${pattern}`);
+      const matches = await glob(pattern, { nodir: true, windowsPathsNoEscape: true });
+      this.logger?.debug(`Found ${matches.length} files for pattern: ${pattern}`);
       for (const match of matches) {
         results.add(match);
       }
     }
-    return Array.from(results).sort();
+
+    const sortedResults = Array.from(results).sort();
+    this.logger?.info(`Total images found: ${sortedResults.length}`);
+    if (sortedResults.length > 0) {
+      this.logger?.debug(`First few images: ${sortedResults.slice(0, 5).join(", ")}`);
+    }
+    return sortedResults;
   }
 
   async moveToOldFolder(inputDir: string, imagePath: string): Promise<string> {

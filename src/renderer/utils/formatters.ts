@@ -21,7 +21,7 @@ export function formatValue(value: unknown, metricKey?: string): string {
       case "inet_up_cost":
       case "inet_down_cost": {
         const perGb = value * 1000;
-        return `$${formatTrimmed(perGb, 4)} /GB`;
+        return `$${formatTrimmed(perGb, 4)} /100GB`;
       }
       default:
         return `$${formatTrimmed(value, 4)} /時`;

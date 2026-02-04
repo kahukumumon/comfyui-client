@@ -18,6 +18,7 @@
           <button class="ghost" data-tab="comfy">ComfyUI</button>
           <button class="ghost" data-tab="vast">Vast.ai</button>
           <button class="ghost" data-tab="costs">Costs</button>
+          <button class="ghost" id="open-logs" title="ログフォルダを開く">📂 ログ</button>
         </div>
       </header>
 
@@ -42,6 +43,12 @@
               <div class="input-row">
                 <input id="ssh-upload-dir" type="text" placeholder="C:\\uploads" />
                 <button id="ssh-upload-browse" class="ghost" type="button">Browse</button>
+              </div>
+
+              <label>Output Directory</label>
+              <div class="input-row">
+                <input id="output-dir" type="text" placeholder="C:\\downloads\\output" />
+                <button id="output-dir-browse" class="ghost" type="button">Browse</button>
               </div>
 
               <label>Civitai API Key</label>

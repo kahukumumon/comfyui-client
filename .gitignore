@@ -12,3 +12,6 @@ send_file
 develop_info
 check_script
 .venv
+release
+vastai_api_key
+trigger_folder_names.txt

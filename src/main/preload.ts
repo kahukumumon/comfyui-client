@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.on("log-update", (_event, payload) => callback(payload)),
   onError: (callback: (payload: unknown) => void) =>
     ipcRenderer.on("error-occurred", (_event, payload) => callback(payload)),
+  onVastInstanceDestroyed: (callback: (payload: unknown) => void) =>
+    ipcRenderer.on("vast-instance-destroyed", (_event, payload) => callback(payload)),
   vastGetConfig: (): Promise<VastConfig> => ipcRenderer.invoke("vast-get-config"),
   vastSaveConfig: (config: VastConfig): Promise<{ success: boolean }> =>
     ipcRenderer.invoke("vast-save-config", config),
@@ -30,6 +32,7 @@ contextBridge.exposeInMainWorld("api", {
     ipcRenderer.invoke("vast-start-instance", templateId, opts),
   vastStopInstance: (instanceId: number) => ipcRenderer.invoke("vast-stop-instance", instanceId),
   vastDestroyInstance: (instanceId: number) => ipcRenderer.invoke("vast-destroy-instance", instanceId),
+  vastReconfigureSsh: (instanceId: number) => ipcRenderer.invoke("vast-reconfigure-ssh", instanceId),
   vastRefreshCosts: () => ipcRenderer.invoke("vast-refresh-costs"),
   vastExportCosts: () => ipcRenderer.invoke("vast-export-costs"),
   getLoraOptions: (): Promise<string[]> => ipcRenderer.invoke("get-lora-options"),
@@ -38,5 +41,11 @@ contextBridge.exposeInMainWorld("api", {
   selectFile: (initialPath?: string, filters?: { name: string; extensions: string[] }[]): Promise<string | null> =>
     ipcRenderer.invoke("select-file", { initialPath, filters }),
   logToFile: (level: string, message: string) =>
-    ipcRenderer.invoke("ui-log", { level, message })
+    ipcRenderer.invoke("ui-log", { level, message }),
+  getCrashLogPath: (): Promise<{ success: boolean; path: string; exists: boolean }> =>
+    ipcRenderer.invoke("get-crash-log-path"),
+  getLogDirPath: (): Promise<{ success: boolean; path: string; exists: boolean }> =>
+    ipcRenderer.invoke("get-log-dir-path"),
+  openCrashLog: (): Promise<{ success: boolean; path?: string; error?: string }> =>
+    ipcRenderer.invoke("open-crash-log")
 });

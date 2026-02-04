@@ -40,6 +40,7 @@ export class LoraManager {
       this.container.appendChild(empty);
       return;
     }
+    // configにないloraはチェックを外して表示
     for (const option of options) {
       const label = document.createElement("label");
       label.className = "lora-option";
@@ -47,6 +48,7 @@ export class LoraManager {
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.value = option;
+      // config.lora_selectionsにある場合のみチェックを入れる
       checkbox.checked = this.selections.has(option);
 
       const text = document.createElement("span");

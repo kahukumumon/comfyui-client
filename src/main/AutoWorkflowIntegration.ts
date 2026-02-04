@@ -1,46 +1,36 @@
 import { EventEmitter } from "events";
-import { ComfyUIConfigManager } from "./ComfyUIConfigManager";
 import { InstanceManager } from "./InstanceManager";
 import { ComfyUIMainCoordinator } from "./ComfyUIMainCoordinator";
-import { ServerConfig } from "../shared/types";
 
 export class AutoWorkflowIntegration extends EventEmitter {
-  private configManager: ComfyUIConfigManager;
   private instanceManager: InstanceManager;
   private coordinator: ComfyUIMainCoordinator;
 
   constructor(
-    configManager: ComfyUIConfigManager,
     instanceManager: InstanceManager,
     coordinator: ComfyUIMainCoordinator
   ) {
     super();
-    this.configManager = configManager;
     this.instanceManager = instanceManager;
     this.coordinator = coordinator;
   }
 
   register(): void {
+    // インスタンス準備完了イベント: ComfyUIサーバーをcoordinatorに追加
     this.instanceManager.on("instance-ready", (instance) => {
-      if (!instance.public_ip || !instance.ssh_port) {
+      if (!instance.comfyUiAddress) {
         return;
       }
-      const server: ServerConfig = {
-        id: `vast-${instance.id}`,
-        url: `http://${instance.public_ip}:8080`
-      };
-      const config = this.configManager.loadConfig();
-      const servers = config.servers.filter((s) => s.id !== server.id);
-      servers.push(server);
-      this.configManager.saveConfig({ ...config, servers });
-      this.emit("server-added", server);
+      const serverId = `vast-${instance.id}`;
+      this.coordinator.addServer(serverId, instance.comfyUiAddress);
+      this.emit("server-added", { id: serverId, url: instance.comfyUiAddress });
     });
 
+    // インスタンス破棄イベント: ComfyUIサーバーをcoordinatorから削除
     this.instanceManager.on("instance-destroyed", (payload) => {
-      const config = this.configManager.loadConfig();
-      const servers = config.servers.filter((s) => s.id !== `vast-${payload.id}`);
-      this.configManager.saveConfig({ ...config, servers });
-      this.emit("server-removed", { id: `vast-${payload.id}` });
+      const serverId = `vast-${payload.id}`;
+      this.coordinator.removeServer(serverId);
+      this.emit("server-removed", { id: serverId });
     });
 
     this.coordinator.on("status", (status) => {

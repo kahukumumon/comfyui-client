@@ -1,4 +1,5 @@
 import path from "path";
+import fs from "fs";
 import { EventEmitter } from "events";
 import winston from "winston";
 import DailyRotateFile from "winston-daily-rotate-file";
@@ -6,12 +7,28 @@ import { LOG_RETENTION_DAYS } from "../shared/constants";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
+/**
+ * 実行ファイルと同じディレクトリを取得
+ */
+function getExecDir(): string {
+  // パッケージ版は実行ファイルのディレクトリ、開発版はカレントディレクトリ
+  if (process.env.NODE_ENV === "development" || !process.execPath) {
+    return path.resolve("logs");
+  }
+  return path.join(path.dirname(process.execPath), "logs");
+}
+
 export class AppLogger extends EventEmitter {
   private logger: winston.Logger;
 
   constructor(logDir?: string) {
     super();
-    const resolvedDir = logDir ?? path.resolve("logs");
+    const resolvedDir = logDir ?? getExecDir();
+
+    // ログディレクトリが存在しない場合は作成
+    if (!fs.existsSync(resolvedDir)) {
+      fs.mkdirSync(resolvedDir, { recursive: true });
+    }
 
     const formats = winston.format.combine(
       winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }),

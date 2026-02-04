@@ -45,6 +45,33 @@ export class InstanceList {
     const machineId = instance.machine_id ?? instance.id;
     const totalHour = formatTotalHour(instance.total_hour ?? instance.totalHour);
     const instanceId = String(instance.id ?? "");
+    const vastStatus = instance.status ?? "unknown";
+    const comfyStatus = instance.instanceStatus ?? null;
+    const hostname = instance.hostname ?? instance.public_ip ?? instance.ssh_host ?? "-";
+    const comfyUiAddress = instance.comfyUiAddress ?? null;
+
+    // comfyStatusがある場合はそれを優先、なければVastAIのステータス
+    const displayStatus = comfyStatus === 'ready' ? '準備完了' 
+                         : comfyStatus === 'preparing' ? '準備中'
+                         : vastStatus;
+
+    const reconfigureButton = document.createElement("button");
+    reconfigureButton.className = "outline instance-reconfigure";
+    reconfigureButton.textContent = "再設定";
+    reconfigureButton.title = "SSH設定を再実行";
+    reconfigureButton.addEventListener("click", async () => {
+      this.onLog({ level: "debug", message: `Clicked: Reconfigure SSH id=${instanceId}` });
+      try {
+        const result = await window.api.vastReconfigureSsh(Number(instanceId));
+        if (result.success) {
+          this.onLog({ level: "info", message: `SSH reconfigure started: ${instanceId}` });
+        } else {
+          this.onLog({ level: "error", message: `SSH reconfigure failed: ${result.error}` });
+        }
+      } catch (error) {
+        this.onLog({ level: "error", message: `SSH reconfigure failed: ${String(error)}` });
+      }
+    });
 
     const stopButton = document.createElement("button");
     stopButton.className = "outline instance-stop";
@@ -60,17 +87,101 @@ export class InstanceList {
       }
     });
 
+    // 1行目: machine_id, totalHour, 再設定ボタン
     this.addRowWithButton(
       table,
       "machine_id",
       String(machineId),
       "totalHour",
       totalHour,
+      reconfigureButton
+    );
+
+    // 2行目: status, hostname, 終了ボタン
+    this.addRowWithButton(
+      table,
+      "status",
+      displayStatus,
+      "hostname",
+      hostname,
       stopButton
     );
 
+    // 3行目: ComfyUIアドレス（リンク）
+    if (comfyUiAddress) {
+      this.addRowWithLink(
+        table,
+        "comfyui",
+        comfyUiAddress
+      );
+    }
+
     item.appendChild(table);
     return item;
+  }
+
+  private addRowWithButtons(
+    table: HTMLTableElement,
+    label1: string,
+    value1: string,
+    label2: string,
+    value2: string,
+    label3: string,
+    value3: string,
+    label4: string,
+    value4: string,
+    button1: HTMLButtonElement,
+    button2: HTMLButtonElement
+  ): void {
+    const row = document.createElement("tr");
+
+    const label1Cell = document.createElement("td");
+    label1Cell.className = "label";
+    label1Cell.textContent = label1;
+
+    const value1Cell = document.createElement("td");
+    value1Cell.className = "value";
+    value1Cell.textContent = value1;
+
+    const label2Cell = document.createElement("td");
+    label2Cell.className = "label";
+    label2Cell.textContent = label2;
+
+    const value2Cell = document.createElement("td");
+    value2Cell.className = "value";
+    value2Cell.textContent = value2;
+
+    const label3Cell = document.createElement("td");
+    label3Cell.className = "label";
+    label3Cell.textContent = label3;
+
+    const value3Cell = document.createElement("td");
+    value3Cell.className = "value";
+    value3Cell.textContent = value3;
+
+    const label4Cell = document.createElement("td");
+    label4Cell.className = "label";
+    label4Cell.textContent = label4;
+
+    const value4Cell = document.createElement("td");
+    value4Cell.className = "value";
+    value4Cell.textContent = value4;
+
+    const actionCell = document.createElement("td");
+    actionCell.className = "action";
+    actionCell.appendChild(button1);
+    actionCell.appendChild(button2);
+
+    row.appendChild(label1Cell);
+    row.appendChild(value1Cell);
+    row.appendChild(label2Cell);
+    row.appendChild(value2Cell);
+    row.appendChild(label3Cell);
+    row.appendChild(value3Cell);
+    row.appendChild(label4Cell);
+    row.appendChild(value4Cell);
+    row.appendChild(actionCell);
+    table.appendChild(row);
   }
 
   private addRowWithButton(
@@ -108,6 +219,33 @@ export class InstanceList {
     row.appendChild(rightLabelCell);
     row.appendChild(rightValueCell);
     row.appendChild(actionCell);
+    table.appendChild(row);
+  }
+
+  private addRowWithLink(
+    table: HTMLTableElement,
+    label: string,
+    url: string
+  ): void {
+    const row = document.createElement("tr");
+
+    const labelCell = document.createElement("td");
+    labelCell.className = "label";
+    labelCell.textContent = label;
+
+    const valueCell = document.createElement("td");
+    valueCell.className = "value";
+    valueCell.colSpan = 4;
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.textContent = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+
+    valueCell.appendChild(link);
+    row.appendChild(labelCell);
+    row.appendChild(valueCell);
     table.appendChild(row);
   }
 

@@ -12,6 +12,7 @@ export interface Config {
   ssh_upload_dir?: string;
   lora_command?: string;
   civitai_api_key?: string;
+  output_dir?: string;
 }
 
 export interface QueueStatus {
@@ -46,6 +47,15 @@ export interface VastConfig {
   autoStopOnLimit?: boolean;
 }
 
+export interface VastPortMapping {
+  HostIp: string;
+  HostPort: string;
+}
+
+export interface VastInstancePorts {
+  [key: string]: VastPortMapping[];
+}
+
 export interface VastInstance {
   id: number;
   machine_id?: number;
@@ -54,11 +64,14 @@ export interface VastInstance {
   public_ip?: string;
   ssh_host?: string;
   ssh_port?: number;
+  ports?: VastInstancePorts;
+  comfyUiAddress?: string;
   total_hour?: number;
   totalHour?: number;
   uptime_seconds?: number;
   disk?: number;
   hourly_cost?: number;
+  instanceStatus?: 'preparing' | 'ready' | 'error';
 }
 
 export interface VastTemplateFilter {

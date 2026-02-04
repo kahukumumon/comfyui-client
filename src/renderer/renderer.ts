@@ -15,6 +15,8 @@ const workflow = document.getElementById("workflow") as HTMLInputElement;
 const loopInput = document.getElementById("loop") as HTMLInputElement;
 const sshUploadDir = document.getElementById("ssh-upload-dir") as HTMLInputElement;
 const sshUploadBrowse = document.getElementById("ssh-upload-browse") as HTMLButtonElement;
+const outputDir = document.getElementById("output-dir") as HTMLInputElement;
+const outputDirBrowse = document.getElementById("output-dir-browse") as HTMLButtonElement;
 const civitaiApiKey = document.getElementById("civitai-api-key") as HTMLInputElement;
 const inputDirBrowse = document.getElementById("input-dir-browse") as HTMLButtonElement;
 const workflowBrowse = document.getElementById("workflow-browse") as HTMLButtonElement;
@@ -34,23 +36,41 @@ const serverList = new ServerList("server-list");
 const loraManager = new LoraManager("lora-list");
 const statusPanel = new StatusPanel("status-list", "processed-count");
 const instanceList = new InstanceList("vast-instances", (entry) => logPanel.append(entry));
-const templateList = new TemplateList("vast-templates", "vast-gpu-filter", (entry) => logPanel.append(entry));
+const templateList = new TemplateList("vast-templates", "vast-gpu-filter", (entry) => logPanel.append(entry), async () => {
+  // インスタンス起動後にインスタンスリストを更新
+  await instanceList.refresh();
+});
 const costList = new CostList("vast-costs", (entry) => logPanel.append(entry));
 
 const tabManager = new TabManager();
 
 async function loadConfig(): Promise<void> {
-  const config = await window.api.getConfig();
-  inputDir.value = config.input_dir ?? "";
-  workflow.value = config.workflow ?? "";
-  loopInput.value = String(config.loop ?? 1);
-  loraManager.setSelections(config.lora_selections ?? []);
-  sshUploadDir.value = config.ssh_upload_dir ?? "";
-  loraCommand.value = config.lora_command ?? "";
-  civitaiApiKey.value = config.civitai_api_key ?? "";
+  try {
+    const config = await window.api.getConfig() as any;
+    inputDir.value = config.input_dir ?? "";
+    workflow.value = config.workflow ?? "";
+    loopInput.value = String(config.loop ?? 1);
+    loraManager.setSelections(config.lora_selections ?? []);
+    sshUploadDir.value = config.ssh_upload_dir ?? "";
+    outputDir.value = config.output_dir ?? "";
+    loraCommand.value = config.lora_command ?? "";
+    civitaiApiKey.value = config.civitai_api_key ?? "";
 
-  const servers = (config.servers ?? []) as ServerConfig[];
-  serverList.loadServers(servers);
+    const servers = (config.servers ?? []) as ServerConfig[];
+    serverList.loadServers(servers);
+  } catch (error) {
+    // config.jsonが存在しない場合はデフォルト値を使用
+    logPanel.append({ level: "warn", message: `Config file not found, using defaults: ${String(error)}` });
+    inputDir.value = "";
+    workflow.value = "";
+    loopInput.value = "1";
+    loraManager.setSelections([]);
+    sshUploadDir.value = "";
+    outputDir.value = "";
+    loraCommand.value = "";
+    civitaiApiKey.value = "";
+    serverList.loadServers([]);
+  }
 }
 
 async function saveConfig(): Promise<void> {
@@ -62,6 +82,7 @@ async function saveConfig(): Promise<void> {
     servers,
     lora_selections: loraManager.getSelections(),
     ssh_upload_dir: sshUploadDir.value,
+    output_dir: outputDir.value,
     lora_command: loraCommand.value,
     civitai_api_key: civitaiApiKey.value
   });
@@ -79,10 +100,17 @@ async function loadLoraOptions(): Promise<void> {
 }
 
 async function loadVastConfig(): Promise<void> {
-  const config = await window.api.vastGetConfig();
-  vastApiKey.value = config.apiKey ?? "";
-  vastCostLimit.value = String(config.costLimitUsd ?? 0);
-  vastAutoStop.checked = Boolean(config.autoStopOnLimit);
+  try {
+    const config = await window.api.vastGetConfig();
+    vastApiKey.value = config.apiKey ?? "";
+    vastCostLimit.value = String(config.costLimitUsd ?? 0);
+    vastAutoStop.checked = Boolean(config.autoStopOnLimit);
+  } catch (error) {
+    logPanel.append({ level: "warn", message: `Vast config not found, using defaults: ${String(error)}` });
+    vastApiKey.value = "";
+    vastCostLimit.value = "0";
+    vastAutoStop.checked = false;
+  }
 }
 
 async function saveVastConfig(): Promise<void> {
@@ -112,6 +140,13 @@ sshUploadBrowse?.addEventListener("click", async () => {
   }
 });
 
+outputDirBrowse?.addEventListener("click", async () => {
+  const selected = await window.api.selectFolder(outputDir.value.trim() || undefined);
+  if (selected) {
+    outputDir.value = selected;
+  }
+});
+
 inputDirBrowse?.addEventListener("click", async () => {
   const selected = await window.api.selectFolder(inputDir.value.trim() || undefined);
   if (selected) {
@@ -128,17 +163,42 @@ workflowBrowse?.addEventListener("click", async () => {
   }
 });
 
-document.getElementById("start-processing")?.addEventListener("click", async () => {
-  const result = await window.api.startProcessing();
-  if (!result.success) {
-    logPanel.append({ level: "error", message: result.error ?? "Start failed" });
+const startButton = document.getElementById("start-processing") as HTMLButtonElement | null;
+const stopButton = document.getElementById("stop-processing") as HTMLButtonElement | null;
+
+startButton?.addEventListener("click", async () => {
+  // 二重クリック防止
+  if (startButton.disabled) return;
+  startButton.disabled = true;
+
+  try {
+    const result = await window.api.startProcessing();
+    if (!result.success) {
+      logPanel.append({ level: "error", message: result.error ?? "Start failed" });
+    }
+  } finally {
+    // 処理完了後にボタンを再有効化
+    setTimeout(() => {
+      startButton.disabled = false;
+    }, 1000);
   }
 });
 
-document.getElementById("stop-processing")?.addEventListener("click", async () => {
-  const result = await window.api.stopProcessing();
-  if (!result.success) {
-    logPanel.append({ level: "error", message: result.error ?? "Stop failed" });
+stopButton?.addEventListener("click", async () => {
+  // 二重クリック防止
+  if (stopButton.disabled) return;
+  stopButton.disabled = true;
+
+  try {
+    const result = await window.api.stopProcessing();
+    if (!result.success) {
+      logPanel.append({ level: "error", message: result.error ?? "Stop failed" });
+    }
+  } finally {
+    // 処理完了後にボタンを再有効化
+    setTimeout(() => {
+      stopButton.disabled = false;
+    }, 1000);
   }
 });
 
@@ -205,6 +265,19 @@ document.getElementById("vast-export-costs")?.addEventListener("click", async ()
   }
 });
 
+document.getElementById("open-logs")?.addEventListener("click", async () => {
+  try {
+    const result = await window.api.openCrashLog();
+    if (result.success) {
+      logPanel.append({ level: "info", message: `Opened log folder: ${result.path}` });
+    } else {
+      logPanel.append({ level: "warn", message: `Could not open logs: ${result.error ?? "Unknown error"}` });
+    }
+  } catch (error) {
+    logPanel.append({ level: "error", message: `Failed to open logs: ${String(error)}` });
+  }
+});
+
 window.api.onStatusUpdate((payload) => {
   statusPanel.update(payload);
 });
@@ -215,6 +288,11 @@ window.api.onLogUpdate((payload) => {
 
 window.api.onError((payload) => {
   logPanel.append({ level: "error", message: payload.error }, "main");
+});
+
+window.api.onVastInstanceDestroyed(async (payload) => {
+  logPanel.append({ level: "warn", message: `Instance ${payload.id} destroyed by SSH failure. Refreshing list...` }, "main");
+  await instanceList.refresh();
 });
 
 void (async () => {

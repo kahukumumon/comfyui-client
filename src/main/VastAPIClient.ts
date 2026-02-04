@@ -128,10 +128,12 @@ export class VastAPIClient {
         public_ip: instance.public_ipaddr as string | undefined,
         ssh_host: instance.ssh_host as string | undefined,
         ssh_port: instance.ssh_port as number | undefined,
+        ports: instance.ports as VastInstance["ports"] | undefined,
         total_hour: nestedInstance?.totalHour ?? nestedSearch?.totalHour ?? instance.total_hour ?? instance.totalHour as number | undefined,
         uptime_seconds: instance.uptime_seconds ?? instance.uptimeSeconds as number | undefined,
         disk: instance.disk as number | undefined,
-        hourly_cost: nestedInstance?.gpuCostPerHour ?? instance.hourly_cost ?? instance.hourlyCost as number | undefined
+        hourly_cost: nestedInstance?.gpuCostPerHour ?? instance.hourly_cost ?? instance.hourlyCost as number | undefined,
+        instanceStatus: instance.instanceStatus as VastInstance["instanceStatus"]
       };
     });
   }
@@ -154,10 +156,12 @@ export class VastAPIClient {
       public_ip: instance.public_ipaddr as string | undefined,
       ssh_host: instance.ssh_host as string | undefined,
       ssh_port: instance.ssh_port as number | undefined,
+      ports: instance.ports as VastInstance["ports"] | undefined,
       total_hour: nestedInstance?.totalHour ?? nestedSearch?.totalHour ?? instance.total_hour ?? instance.totalHour as number | undefined,
       uptime_seconds: instance.uptime_seconds ?? instance.uptimeSeconds as number | undefined,
       disk: instance.disk as number | undefined,
-      hourly_cost: nestedInstance?.gpuCostPerHour ?? instance.hourly_cost ?? instance.hourlyCost as number | undefined
+      hourly_cost: nestedInstance?.gpuCostPerHour ?? instance.hourly_cost ?? instance.hourlyCost as number | undefined,
+      instanceStatus: instance.instanceStatus as VastInstance["instanceStatus"]
     };
   }
 

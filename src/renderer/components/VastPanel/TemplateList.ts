@@ -9,11 +9,13 @@ export class TemplateList {
   private gpuFilter: HTMLSelectElement;
   private onLog: (entry: LogEntry) => void;
   private hasAppliedDefaultGpu: boolean = false;
+  private onInstanceStarted?: () => Promise<void>;
 
   constructor(
     containerId: string,
     gpuFilterId: string,
-    onLog: (entry: LogEntry) => void
+    onLog: (entry: LogEntry) => void,
+    onInstanceStarted?: () => Promise<void>
   ) {
     const containerEl = document.getElementById(containerId) as HTMLDivElement;
     const filterEl = document.getElementById(gpuFilterId) as HTMLSelectElement;
@@ -25,13 +27,14 @@ export class TemplateList {
     this.container = containerEl;
     this.gpuFilter = filterEl;
     this.onLog = onLog;
+    this.onInstanceStarted = onInstanceStarted;
   }
 
   async refresh(query?: string): Promise<void> {
     try {
       setListState(this.container, "Loading templates...");
       const gpuName = this.resolveGpuName(query);
-      
+
       const templatesResult = await window.api.vastListTemplates({ gpuName, rentable: true }) as
         | VastTemplate[]
         | { offers?: VastTemplate[] };
@@ -40,16 +43,16 @@ export class TemplateList {
         : Array.isArray(templatesResult?.offers)
           ? templatesResult.offers
           : [];
-      
+
       let filtered = templates.filter((template) => Boolean(template.rentable));
       filtered = this.applyFilter(filtered);
-      
+
       if (!filtered || filtered.length === 0) {
         setListState(this.container, "No templates found.");
         this.onLog({ level: "debug", message: "Templates refreshed: 0 items" });
         return;
       }
-      
+
       this.container.innerHTML = "";
       for (const template of filtered) {
         this.container.appendChild(this.createTemplateCard(template));
@@ -158,7 +161,7 @@ export class TemplateList {
       "inet_down",
       template.inet_down,
       "internet_up_cost_per_gb",
-      template.inet_up_cost,
+      template.inet_up_cost ? template.inet_up_cost / 10 : 0,
       "inet_down",
       "inet_up_cost"
     );
@@ -167,7 +170,7 @@ export class TemplateList {
       "inet_up",
       template.inet_up,
       "internet_down_cost_per_gb",
-      template.inet_down_cost,
+      template.inet_down_cost ? template.inet_down_cost / 10 : 0,
       "inet_up",
       "inet_down_cost"
     );
@@ -198,6 +201,10 @@ export class TemplateList {
         try {
           await window.api.vastStartInstance(templateIdValue);
           this.onLog({ level: "info", message: `Instance start requested: ${templateIdValue}` });
+          // インスタンス起動後にインスタンスリストを更新
+          if (this.onInstanceStarted) {
+            await this.onInstanceStarted();
+          }
         } catch (error) {
           this.onLog({ level: "error", message: `Start template failed: ${String(error)}` });
         }

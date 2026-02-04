@@ -16,6 +16,13 @@ export class StatusPanel {
 
   update(payload: { serverStatus: Record<string, { pending: number; running: number }>; processedImages: number }): void {
     this.listContainer.innerHTML = "";
+
+    // サーバーが存在しない場合はstatusを表示しない
+    const serverIds = Object.keys(payload.serverStatus);
+    if (serverIds.length === 0) {
+      return;
+    }
+
     for (const [serverId, status] of Object.entries(payload.serverStatus)) {
       const item = document.createElement("div");
       item.className = "status-item";

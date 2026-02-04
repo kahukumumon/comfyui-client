@@ -30,10 +30,12 @@ export function buildLoraDownloadScript(
   }
 
   const resolvedModelDir = modelDir || "$HOME/ComfyUI/models";
+  const modelDirLine = "model_dir=\"${model_dir:-" + resolvedModelDir + "}\"";
   const lines = [
     "#!/usr/bin/env bash",
     "set -e",
-    `model_dir=\"\${model_dir:-${resolvedModelDir}}\"`,
+    "cd wan22",
+    modelDirLine,
     "if [ -z \"$model_dir\" ]; then",
     "  echo \"model_dir is empty\" >&2",
     "  exit 1",
@@ -42,5 +44,5 @@ export function buildLoraDownloadScript(
     "wait"
   ];
 
-  return `${lines.join("\n")}\n`;
+  return lines.join("\n") + "\n";
 }

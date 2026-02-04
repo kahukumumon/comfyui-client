@@ -5,9 +5,51 @@
     "output": "release"
   },
   "files": [
-    "dist/**/*"
+    "dist/**/*",
+    "package.json"
   ],
   "asar": true,
+  "asarUnpack": [
+    "node_modules/ssh2/**",
+    "node_modules/winston/**",
+    "node_modules/winston-daily-rotate-file/**",
+    "node_modules/winston-transport/**",
+    "node_modules/logform/**",
+    "node_modules/stack-trace/**",
+    "node_modules/async/**",
+    "node_modules/color-rgba/**",
+    "node_modules/color-string/**",
+    "node_modules/color-name/**",
+    "node_modules/simple-swizzle/**",
+    "node_modules/triple-beam/**",
+    "node_modules/@types/**"
+  ],
+  "extraResources": [
+    {
+      "from": "node_modules",
+      "to": "node_modules",
+      "filter": [
+        "winston/**",
+        "winston-daily-rotate-file/**",
+        "winston-transport/**",
+        "logform/**",
+        "stack-trace/**",
+        "async/**",
+        "color-rgba/**",
+        "color-string/**",
+        "color-name/**",
+        "simple-swizzle/**",
+        "triple-beam/**",
+        "axios/**",
+        "form-data/**",
+        "ssh2/**",
+        "ssh2-sftp-client/**",
+        "uuid/**",
+        "electron-store/**",
+        "glob/**"
+      ]
+    }
+  ],
   "win": {
     "target": "nsis"
   },

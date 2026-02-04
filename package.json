@@ -7,10 +7,16 @@
   "engines": {
     "node": ">=18"
   },
+  "pnpm": {
+    "overrides": {
+      "p-limit": "^3.1.0"
+    }
+  },
   "scripts": {
+    "prebuild": "node scripts/clean-dist.js",
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/fix-imports.js && node scripts/copy-renderer.js",
     "dev": "tsc -w -p tsconfig.json",
-    "pack": "npm run build && electron-builder --config electron-builder.json",
+    "build:pack": "npm run build && electron-builder --config electron-builder.json",
     "start": "electron .",
     "test": "vitest run",
     "test:watch": "vitest",

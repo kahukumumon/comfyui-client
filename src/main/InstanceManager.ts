@@ -15,7 +15,7 @@ export interface InstanceManagerOptions {
 // テンプレート情報
 const IMAGE = "vastai/comfy";
 const TAG = "@vastai-automatic-tag";
-const DISK_SIZE = 100; // GB
+const DISK_SIZE = 120; // GB
 const DEFAULT_REMOTE_DIR = "/notebooks";
 
 export class InstanceManager extends EventEmitter {
@@ -23,6 +23,8 @@ export class InstanceManager extends EventEmitter {
   private sshManager: SSHManager;
   private options: InstanceManagerOptions;
   private logger?: AppLogger;
+  // インスタンスステータスを管理するマップ（APIレスポンスには含まれないため）
+  private instanceStatusMap: Map<number, VastInstance["instanceStatus"]> = new Map();
 
   constructor(
     client: VastAPIClient,
@@ -38,7 +40,35 @@ export class InstanceManager extends EventEmitter {
   }
 
   async listInstances(): Promise<VastInstance[]> {
-    return this.client.listInstances();
+    const instances = await this.client.listInstances();
+    // 管理マップからステータスを復元
+    return instances.map(instance => ({
+      ...instance,
+      instanceStatus: this.instanceStatusMap.get(instance.id) ?? instance.instanceStatus
+    }));
+  }
+
+  async updateAllInstancesComfyUiAddresses(): Promise<VastInstance[]> {
+    this.logInfo("Updating ComfyUI addresses for all instances...");
+    try {
+      // listInstances() で既に全インスタンスの情報を取得済みなので再利用
+      const instances = await this.listInstances();
+      const updatedInstances: VastInstance[] = [];
+      let updatedCount = 0;
+      for (const instance of instances) {
+        // 取得済みのインスタンス情報を使用してアドレスを設定
+        const updatedInstance = await this.setComfyUiAddress(instance);
+        updatedInstances.push(updatedInstance);
+        if (updatedInstance.comfyUiAddress) {
+          updatedCount++;
+        }
+      }
+      this.logInfo(`Updated ComfyUI addresses for ${updatedCount}/${instances.length} instances`);
+      return updatedInstances;
+    } catch (error) {
+      this.logWarn(`Failed to update ComfyUI addresses: ${String(error)}`);
+      return [];
+    }
   }
 
   async waitForInstanceReady(instanceId: number, timeoutMs = 10 * 60 * 1000): Promise<VastInstance> {
@@ -76,7 +106,7 @@ export class InstanceManager extends EventEmitter {
         OPEN_BUTTON_TOKEN: "1"
       },
       args_str: "",
-      onstart: "",
+      onstart: "entrypoint.sh",
       runtype: "ssh ssh_direc ssh_proxy",
       image_login: null,
       use_jupyter_lab: false,
@@ -89,7 +119,14 @@ export class InstanceManager extends EventEmitter {
       ...opts
     };
     const result = await this.client.createInstance(offerId, payload);
-    this.emit("instance-started", result);
+    
+    // インスタンス情報にステータスを設定
+    if (result.instance) {
+      result.instance.instanceStatus = 'preparing';
+      this.instanceStatusMap.set(Number(result.instance.id), 'preparing');
+      this.emit("instance-started", result);
+    }
+    
     return result;
   }
 
@@ -104,44 +141,59 @@ export class InstanceManager extends EventEmitter {
   }
 
   async setupInstance(instance: VastInstance, sshConfig: { host: string; port: number; username: string; privateKey: string }): Promise<void> {
+    const MAX_RETRY_ATTEMPTS = 10; // 最大10回のリトライ（約10分）
+    const INITIAL_WAIT_MS = 60 * 1000; // 最初に1分待機
+    const RETRY_WAIT_MS = 60 * 1000; // リトライ間隔も1分
+
+    this.logInfo(`Waiting ${INITIAL_WAIT_MS / 1000}s before initial SSH connection attempt...`);
+    await this.sleep(INITIAL_WAIT_MS);
+
+    let attempt = 0;
     let lastError: Error | null = null;
-    
-    // 最初は指定されたポートで試す
-    try {
-      await this.sshManager.connect({
-        host: sshConfig.host,
-        port: sshConfig.port,
-        username: sshConfig.username,
-        privateKey: sshConfig.privateKey
-      });
-      await this.ensureNotebooksDir();
-      this.emit("ssh-connected", { id: instance.id });
-      return;
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      this.logInfo(`SSH connection failed on port ${sshConfig.port}: ${lastError.message}`);
+    while (attempt < MAX_RETRY_ATTEMPTS) {
+      attempt++;
+      this.logInfo(`SSH connection attempt ${attempt}/${MAX_RETRY_ATTEMPTS} for instance ${instance.id}`);
+
+      const portsToTry = [sshConfig.port, sshConfig.port + 1];
+
+      for (const port of portsToTry) {
+        try {
+          this.logInfo(`Attempting SSH connection on port ${port}...`);
+          await this.sshManager.connect({
+            host: sshConfig.host,
+            port,
+            username: sshConfig.username,
+            privateKey: sshConfig.privateKey
+          });
+          await this.ensureNotebooksDir();
+          this.emit("ssh-connected", { id: instance.id });
+          this.logInfo(`SSH connection successful on port ${port}`);
+          return;
+        } catch (error) {
+          lastError = error instanceof Error ? error : new Error(String(error));
+          this.logInfo(`SSH connection failed on port ${port}: ${lastError.message}`);
+        }
+      }
+
+      // 両方のポートで失敗した場合、リトライ可能なら待機して続行
+      if (attempt < MAX_RETRY_ATTEMPTS) {
+        this.logInfo(`Both ports failed. Waiting ${RETRY_WAIT_MS / 1000}s before retry...`);
+        await this.sleep(RETRY_WAIT_MS);
+      }
     }
-    
-    // 失敗したらポート+1でリトライ
-    const retryPort = sshConfig.port + 1;
-    this.logInfo(`Retrying SSH connection on port ${retryPort}...`);
+
+    // SSH接続が全て失敗した場合、インスタンスを破棄
+    this.logError(`SSH connection failed after ${MAX_RETRY_ATTEMPTS} attempts. Destroying instance ${instance.id}...`);
     try {
-      await this.sshManager.connect({
-        host: sshConfig.host,
-        port: retryPort,
-        username: sshConfig.username,
-        privateKey: sshConfig.privateKey
-      });
-      await this.ensureNotebooksDir();
-      this.emit("ssh-connected", { id: instance.id });
-      return;
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      this.logInfo(`SSH connection failed on port ${retryPort}: ${lastError.message}`);
+      await this.destroyInstance(instance.id);
+      this.logError(`Instance ${instance.id} destroyed due to SSH connection failure`);
+      // インスタンス破棄イベントを発行してUIを更新させる
+      this.emit("instance-destroyed-by-ssh-failure", { id: instance.id });
+    } catch (destroyError) {
+      this.logError(`Failed to destroy instance ${instance.id}: ${String(destroyError)}`);
     }
-    
-    // 両方失敗したらエラーを投げる
-    throw new Error(`SSH connection failed on both port ${sshConfig.port} and ${sshConfig.port + 1}: ${lastError?.message}`);
+
+    throw new Error(`SSH connection failed after ${MAX_RETRY_ATTEMPTS} attempts on ports ${sshConfig.port} and ${sshConfig.port + 1}. Instance destroyed. Last error: ${lastError?.message}`);
   }
 
   async runVastSetup(
@@ -158,6 +210,12 @@ export class InstanceManager extends EventEmitter {
     this.logInfo(`runVastSetup starting for instance ${instanceId}`);
     const instance = await this.waitForInstanceReady(instanceId);
     this.logInfo(`Instance ${instanceId} is ready: ssh_host=${instance.ssh_host}, ssh_port=${instance.ssh_port}`);
+    
+    // ステータスをpreparingに設定
+    instance.instanceStatus = 'preparing';
+    this.instanceStatusMap.set(instanceId, 'preparing');
+    this.emit("instance-status-changed", { id: instanceId, status: 'preparing' });
+    
     const host = instance.ssh_host;
     const port = instance.ssh_port;
     if (!host || !port) {
@@ -195,9 +253,11 @@ export class InstanceManager extends EventEmitter {
         privateKey: options.privateKey
       });
 
+      // SSH upload directoryのアップロード（ディレクトリ作成を含む）
       const sshUploadDir = options.sshUploadDir?.trim() ?? "";
       if (sshUploadDir) {
         if (fs.existsSync(sshUploadDir) && fs.statSync(sshUploadDir).isDirectory()) {
+          this.logInfo(`Uploading SSH directory: ${sshUploadDir} (${fs.readdirSync(sshUploadDir).length} items)`);
           await this.uploadDirectory(sshUploadDir, "/notebooks");
           this.logInfo(`SSH upload folder uploaded: ${sshUploadDir}`);
         } else {
@@ -205,31 +265,65 @@ export class InstanceManager extends EventEmitter {
         }
       }
 
+      // Civitai APIキーのアップロード
       if (civitaiLocalPath) {
+        this.logInfo(`Uploading Civitai API key...`);
         await this.uploadFile(civitaiLocalPath, "CivitaiApiKey.txt");
         this.logInfo("CivitaiApiKey.txt uploaded");
       }
 
+      // Loraスクリプトのアップロード（コマンド実行前）
+      if (loraLocalPath && loraRemotePath) {
+        this.logInfo(`Uploading Lora script (${fs.statSync(loraLocalPath).size} bytes)...`);
+        await this.uploadFile(loraLocalPath, loraRemotePath);
+        await this.execCommand(`chmod +x ${loraRemotePath}`);
+        this.logInfo(`Lora script uploaded: ${loraRemotePath}`);
+      }
+
+      // 追加コマンドの実行
       for (const command of runCommands) {
+        this.logInfo(`Executing custom command: ${command.substring(0, 50)}...`);
         await this.execCommand(command);
       }
       if (runCommands.length > 0) {
         this.logInfo("Run command steps executed");
       }
 
+      // Loraスクリプトの実行（コマンド実行後）
       if (loraLocalPath && loraRemotePath) {
-        await this.uploadFile(loraLocalPath, loraRemotePath);
-        await this.execCommand(`chmod +x ${loraRemotePath}`);
+        this.logInfo(`Executing Lora script...`);
         await this.execCommand(`bash ${loraRemotePath}`);
         this.logInfo(`Lora script executed on instance ${instanceId}`);
       } else {
-        this.logInfo("No Lora selections; skipping Lora script");
+        this.logInfo("No Lora selections; skipping Lora script execution");
       }
 
+      // ComfyUIの起動
+      this.logInfo(`Starting ComfyUI...`);
       await this.execCommand("bash -lc \"nohup ./run-comfy.sh >/tmp/comfyui_run.log 2>&1 &\"");
       await this.waitForComfyUiReady();
-      this.emitInstanceReady(instance);
-      this.logInfo(`ComfyUI ready and registered on instance ${instanceId}`);
+      
+      // ComfyUI起動完了後に、ポート情報が確立するのを待ってアドレス設定
+      // 既にwaitForInstanceReadyで取得済みのinstanceを渡す（ポート情報なければ再取得）
+      const finalInstance = await this.setComfyUiAddressWithRetry(instance);
+      if (finalInstance) {
+        // ステータスをreadyに設定
+        finalInstance.instanceStatus = 'ready';
+        this.instanceStatusMap.set(instanceId, 'ready');
+        this.emitInstanceReady(finalInstance);
+        this.emit("instance-status-changed", { id: instanceId, status: 'ready' });
+        this.logInfo(`ComfyUI ready and registered on instance ${instanceId}. Address: ${finalInstance.comfyUiAddress}`);
+      } else {
+        this.logWarn(`ComfyUI ready but address not set for instance ${instanceId}`);
+        this.emitInstanceReady(instance);
+      }
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      this.logError(`Vast setup failed for instance ${instanceId}: ${errorMsg}`);
+      // ステータスをerrorに設定
+      this.instanceStatusMap.set(instanceId, 'error');
+      this.emit("instance-status-changed", { id: instanceId, status: 'error' });
+      throw error;
     } finally {
       this.disconnect();
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -240,6 +334,63 @@ export class InstanceManager extends EventEmitter {
 
   emitInstanceReady(instance: VastInstance): void {
     this.emit("instance-ready", instance);
+  }
+
+  async setComfyUiAddress(instance: VastInstance): Promise<VastInstance> {
+    const publicIp = instance.public_ip;
+    const port8080 = instance.ports?.["8080/tcp"]?.[0]?.HostPort;
+    
+    if (!publicIp) {
+      this.logWarn(`Instance ${instance.id}: public_ip not found, cannot set ComfyUI address`);
+      return instance;
+    }
+    if (!port8080) {
+      this.logWarn(`Instance ${instance.id}: ports.8080/tcp not found, cannot set ComfyUI address`);
+      return instance;
+    }
+
+    instance.comfyUiAddress = `http://${publicIp}:${port8080}`;
+    this.logInfo(`Instance ${instance.id}: ComfyUI address set to ${instance.comfyUiAddress}`);
+    return instance;
+  }
+
+  async setComfyUiAddressWithRetry(instanceOrId: VastInstance | number, maxRetries = 5, retryDelayMs = 5000): Promise<VastInstance | null> {
+    let instance: VastInstance | null = null;
+    let instanceId: number;
+
+    // 引数の型を判定
+    if (typeof instanceOrId === 'number') {
+      instanceId = instanceOrId;
+    } else {
+      instance = instanceOrId;
+      instanceId = instance.id;
+    }
+
+    for (let i = 0; i < maxRetries; i++) {
+      // instanceが渡されていない、または2回目以降のリトライの場合はAPIを呼ぶ
+      if (!instance) {
+        instance = await this.client.getInstance(instanceId);
+      }
+      // 管理マップからステータスを復元
+      instance.instanceStatus = this.instanceStatusMap.get(instanceId) ?? instance.instanceStatus;
+      
+      const publicIp = instance.public_ip;
+      const port8080 = instance.ports?.["8080/tcp"]?.[0]?.HostPort;
+      
+      if (publicIp && port8080) {
+        instance.comfyUiAddress = `http://${publicIp}:${port8080}`;
+        this.logInfo(`Instance ${instance.id}: ComfyUI address set to ${instance.comfyUiAddress}`);
+        return instance;
+      }
+      
+      this.logInfo(`Instance ${instanceId}: Waiting for port info... (${i + 1}/${maxRetries})`);
+      await this.sleep(retryDelayMs);
+      // 次のループで再度APIを呼ぶため、instanceをクリア
+      instance = null;
+    }
+    
+    this.logWarn(`Instance ${instanceId}: ports.8080/tcp not found after ${maxRetries} retries`);
+    return null;
   }
 
   async startComfyUI(): Promise<void> {
@@ -254,12 +405,77 @@ export class InstanceManager extends EventEmitter {
     this.emit("comfyui-stopped");
   }
 
+  async runUpscaleScript(): Promise<void> {
+    this.logInfo("Killing ComfyUI process before upscale...");
+    try {
+      await this.execCommand("kill $(ps aux | grep '[p]ython main.py --listen 0.0.0.0 --port 8080' | awk '{print $2}')");
+      this.logInfo("ComfyUI process killed");
+    } catch (error) {
+      this.logWarn(`Failed to kill ComfyUI process (may not be running): ${String(error)}`);
+    }
+
+    this.logInfo("Starting upscale script in /notebooks: ./upscale.sh wan22/Output output");
+    try {
+      await this.execCommand("chmod +x upscale.sh && ./upscale.sh wan22/Output output");
+      this.logInfo("Upscale script completed successfully");
+    } catch (error) {
+      this.logWarn(`Upscale script execution failed: ${String(error)}`);
+      throw error;
+    }
+  }
+
+  async downloadOutputFiles(localOutputDir: string): Promise<void> {
+    this.logInfo(`Downloading output files from /notebooks/output to ${localOutputDir}`);
+    try {
+      await this.sshManager.downloadDirectory("/notebooks/output", localOutputDir);
+      this.logInfo(`Output files downloaded successfully to ${localOutputDir}`);
+    } catch (error) {
+      this.logWarn(`Output download failed: ${String(error)}`);
+      throw error;
+    }
+  }
+
+  async connectAndRunUpscaleWorkflow(
+    instanceId: number,
+    sshConfig: { host: string; port: number; username: string; privateKey: string },
+    localOutputDir?: string
+  ): Promise<void> {
+    this.logInfo(`[${instanceId}] Starting upscale workflow...`);
+    try {
+      // SSH接続
+      this.logInfo(`[${instanceId}] Connecting to ${sshConfig.host}:${sshConfig.port}...`);
+      await this.sshManager.connect(sshConfig);
+      this.logInfo(`[${instanceId}] Connected successfully`);
+
+      // upscaleスクリプト実行
+      await this.runUpscaleScript();
+
+      // ファイルダウンロード
+      if (localOutputDir) {
+        this.logInfo(`[${instanceId}] Downloading output files to ${localOutputDir}...`);
+        await this.downloadOutputFiles(localOutputDir);
+        this.logInfo(`[${instanceId}] Output files downloaded successfully`);
+      } else {
+        this.logWarn(`[${instanceId}] No output directory specified, skipping download`);
+      }
+
+      // 切断
+      this.disconnect();
+      this.logInfo(`[${instanceId}] Upscale workflow completed`);
+    } catch (error) {
+      this.logError(`[${instanceId}] Upscale workflow failed: ${String(error)}`);
+      this.disconnect();
+      throw error;
+    }
+  }
+
   async execCommand(command: string): Promise<string> {
     return this.sshManager.execCommand(this.withNotebooksDir(command));
   }
 
   async uploadFile(localPath: string, remotePath: string): Promise<void> {
-    await this.ensureNotebooksDir();
+    // ディレクトリ作成は呼び出し元の責任で行うため、ここでは行わない
+    // （チャネル使用量削減のため）
     const targetPath = this.resolveRemotePath(localPath, remotePath);
     await this.sshManager.uploadFile(localPath, targetPath);
   }
@@ -269,15 +485,32 @@ export class InstanceManager extends EventEmitter {
     if (entries.length === 0) {
       return;
     }
+    
     const normalizedRemoteDir = path.posix.normalize(remoteDir);
-    await this.sshManager.execCommand(`mkdir -p ${normalizedRemoteDir}`);
+    
+    // チャネル使用量を削減するため、まず全ディレクトリパスを収集
+    const remoteDirs = new Set<string>([normalizedRemoteDir]);
+    const uploadTasks: Array<{ local: string; remote: string }> = [];
+    
     for (const localPath of entries) {
       const relativePath = path.relative(localDir, localPath).split(path.sep).join(path.posix.sep);
       const remotePath = path.posix.join(normalizedRemoteDir, relativePath);
       const remoteParent = path.posix.dirname(remotePath);
-      await this.sshManager.execCommand(`mkdir -p ${remoteParent}`);
-      await this.sshManager.uploadFile(localPath, remotePath);
+      
+      remoteDirs.add(remoteParent);
+      uploadTasks.push({ local: localPath, remote: remotePath });
     }
+    
+    // 全ディレクトリを一度に作成（チャネル1回のみ）
+    this.logInfo(`Creating ${remoteDirs.size} directories with 1 command...`);
+    const dirsArray = Array.from(remoteDirs);
+    const mkdirCommand = `mkdir -p ${dirsArray.join(" ")}`;
+    await this.sshManager.execCommand(mkdirCommand);
+    
+    // 全ファイルをバッチアップロード（1つのSFTPセッションを使い回す）
+    this.logInfo(`Uploading ${uploadTasks.length} files in batch mode...`);
+    await this.sshManager.uploadBatch(uploadTasks);
+    this.logInfo(`Batch upload completed for ${uploadTasks.length} files`);
   }
 
   disconnect(): void {
@@ -336,6 +569,10 @@ export class InstanceManager extends EventEmitter {
 
   private logWarn(message: string): void {
     this.logger?.warn(message);
+  }
+
+  private logError(message: string): void {
+    this.logger?.error(message);
   }
 
   private async listFilesRecursively(dir: string): Promise<string[]> {
