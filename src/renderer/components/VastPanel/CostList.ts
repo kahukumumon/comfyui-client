@@ -16,11 +16,11 @@ export class CostList {
 
   async refresh(): Promise<void> {
     try {
-      setListState(this.container, "Loading cost history...");
+      setListState(this.container, "コスト履歴を読み込み中...");
       const costs = await window.api.vastRefreshCosts();
       if (!costs || costs.length === 0) {
-        setListState(this.container, "No cost history.");
-        this.onLog({ level: "debug", message: "Costs refreshed: 0 items" });
+        setListState(this.container, "コスト履歴がありません。");
+        this.onLog({ level: "debug", message: "コスト更新完了: 0件" });
         return;
       }
       this.container.innerHTML = "";
@@ -30,16 +30,16 @@ export class CostList {
         item.textContent = JSON.stringify(cost);
         this.container.appendChild(item);
       }
-      this.onLog({ level: "debug", message: `Costs refreshed: ${costs.length} items` });
+      this.onLog({ level: "debug", message: `コスト更新完了: ${costs.length}件` });
     } catch (error) {
-      this.onLog({ level: "error", message: `Vast refresh costs failed: ${String(error)}` });
-      setListState(this.container, "Failed to load costs.");
+      this.onLog({ level: "error", message: `コスト更新失敗: ${String(error)}` });
+      setListState(this.container, "コストの読み込みに失敗しました。");
     }
   }
 
   async export(): Promise<string> {
     const exportPath = await window.api.vastExportCosts();
-    this.onLog({ level: "info", message: `Costs exported: ${exportPath}` });
+    this.onLog({ level: "info", message: `コスト出力完了: ${exportPath}` });
     return exportPath;
   }
 

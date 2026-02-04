@@ -32,7 +32,7 @@ export class TemplateList {
 
   async refresh(query?: string): Promise<void> {
     try {
-      setListState(this.container, "Loading templates...");
+      setListState(this.container, "テンプレートを読み込み中...");
       const gpuName = this.resolveGpuName(query);
 
       const templatesResult = await window.api.vastListTemplates({ gpuName, rentable: true }) as
@@ -48,8 +48,8 @@ export class TemplateList {
       filtered = this.applyFilter(filtered);
 
       if (!filtered || filtered.length === 0) {
-        setListState(this.container, "No templates found.");
-        this.onLog({ level: "debug", message: "Templates refreshed: 0 items" });
+        setListState(this.container, "テンプレートが見つかりません。");
+        this.onLog({ level: "debug", message: "テンプレート更新完了: 0件" });
         return;
       }
 
@@ -57,10 +57,10 @@ export class TemplateList {
       for (const template of filtered) {
         this.container.appendChild(this.createTemplateCard(template));
       }
-      this.onLog({ level: "debug", message: `Templates refreshed: ${filtered.length} items` });
+      this.onLog({ level: "debug", message: `テンプレート更新完了: ${filtered.length}件` });
     } catch (error) {
-      this.onLog({ level: "error", message: `Vast list templates failed: ${String(error)}` });
-      setListState(this.container, "Failed to load templates.");
+      this.onLog({ level: "error", message: `テンプレート一覧取得失敗: ${String(error)}` });
+      setListState(this.container, "テンプレートの読み込みに失敗しました。");
     }
   }
 
@@ -197,16 +197,16 @@ export class TemplateList {
       startButton.title = "IDがありません";
     } else {
       startButton.addEventListener("click", async () => {
-        this.onLog({ level: "debug", message: `Clicked: Start Template id=${templateIdValue}` });
+        this.onLog({ level: "debug", message: `クリック: テンプレート起動 id=${templateIdValue}` });
         try {
           await window.api.vastStartInstance(templateIdValue);
-          this.onLog({ level: "info", message: `Instance start requested: ${templateIdValue}` });
+          this.onLog({ level: "info", message: `インスタンス起動リクエスト: ${templateIdValue}` });
           // インスタンス起動後にインスタンスリストを更新
           if (this.onInstanceStarted) {
             await this.onInstanceStarted();
           }
         } catch (error) {
-          this.onLog({ level: "error", message: `Start template failed: ${String(error)}` });
+          this.onLog({ level: "error", message: `テンプレート起動失敗: ${String(error)}` });
         }
       });
     }

@@ -26,7 +26,7 @@ export class StatusPanel {
     for (const [serverId, status] of Object.entries(payload.serverStatus)) {
       const item = document.createElement("div");
       item.className = "status-item";
-      item.textContent = `${serverId}: pending ${status.pending}, running ${status.running}`;
+      item.textContent = `${serverId}: 保留中 ${status.pending}, 実行中 ${status.running}`;
       this.listContainer.appendChild(item);
     }
     this.countElement.textContent = String(payload.processedImages);

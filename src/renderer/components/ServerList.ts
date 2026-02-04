@@ -24,7 +24,7 @@ export class ServerList {
     urlInput.value = server?.url ?? "";
 
     const removeButton = document.createElement("button");
-    removeButton.textContent = "Remove";
+    removeButton.textContent = "削除";
     removeButton.className = "ghost";
     removeButton.addEventListener("click", () => {
       row.remove();

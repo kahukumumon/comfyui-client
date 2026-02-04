@@ -36,7 +36,7 @@ export class LoraManager {
     if (!options || options.length === 0) {
       const empty = document.createElement("div");
       empty.className = "lora-empty";
-      empty.textContent = "trigger_folder_names.txt is empty.";
+      empty.textContent = "trigger_folder_names.txt が空です。";
       this.container.appendChild(empty);
       return;
     }

@@ -60,7 +60,7 @@ async function loadConfig(): Promise<void> {
     serverList.loadServers(servers);
   } catch (error) {
     // config.jsonが存在しない場合はデフォルト値を使用
-    logPanel.append({ level: "warn", message: `Config file not found, using defaults: ${String(error)}` });
+    logPanel.append({ level: "warn", message: `設定ファイルが見つかりません。デフォルト値を使用します: ${String(error)}` });
     inputDir.value = "";
     workflow.value = "";
     loopInput.value = "1";
@@ -86,7 +86,7 @@ async function saveConfig(): Promise<void> {
     lora_command: loraCommand.value,
     civitai_api_key: civitaiApiKey.value
   });
-  logPanel.append({ level: "info", message: "Config saved" });
+  logPanel.append({ level: "info", message: "設定を保存しました" });
 }
 
 async function loadLoraOptions(): Promise<void> {
@@ -94,8 +94,8 @@ async function loadLoraOptions(): Promise<void> {
     const options = await window.api.getLoraOptions();
     loraManager.renderOptions(options);
   } catch (error) {
-    loraManager.showError("Failed to load trigger_folder_names.txt");
-    logPanel.append({ level: "error", message: `Lora list load failed: ${String(error)}` });
+    loraManager.showError("trigger_folder_names.txt の読み込みに失敗しました");
+    logPanel.append({ level: "error", message: `Lora一覧読み込み失敗: ${String(error)}` });
   }
 }
 
@@ -106,7 +106,7 @@ async function loadVastConfig(): Promise<void> {
     vastCostLimit.value = String(config.costLimitUsd ?? 0);
     vastAutoStop.checked = Boolean(config.autoStopOnLimit);
   } catch (error) {
-    logPanel.append({ level: "warn", message: `Vast config not found, using defaults: ${String(error)}` });
+    logPanel.append({ level: "warn", message: `Vast設定が見つかりません。デフォルト値を使用します: ${String(error)}` });
     vastApiKey.value = "";
     vastCostLimit.value = "0";
     vastAutoStop.checked = false;
@@ -114,13 +114,13 @@ async function loadVastConfig(): Promise<void> {
 }
 
 async function saveVastConfig(): Promise<void> {
-  logPanel.append({ level: "debug", message: "Clicked: Vast Save" });
+  logPanel.append({ level: "debug", message: "クリック: Vast保存" });
   await window.api.vastSaveConfig({
     apiKey: vastApiKey.value,
     costLimitUsd: Number(vastCostLimit.value || 0),
     autoStopOnLimit: vastAutoStop.checked
   });
-  logPanel.append({ level: "info", message: "Vast config saved" });
+  logPanel.append({ level: "info", message: "Vast設定を保存しました" });
   await instanceList.refresh();
   await costList.refresh();
 }
@@ -208,52 +208,52 @@ document.getElementById("vast-save")?.addEventListener("click", async () => {
 
 document.getElementById("vast-validate")?.addEventListener("click", async () => {
   try {
-    logPanel.append({ level: "debug", message: "Clicked: Vast Validate" });
+    logPanel.append({ level: "debug", message: "クリック: Vast検証" });
     await window.api.vastValidateKey();
-    logPanel.append({ level: "info", message: "Vast API key validated" });
+    logPanel.append({ level: "info", message: "Vast API キーを検証しました" });
   } catch (error) {
-    logPanel.append({ level: "error", message: `Vast validate failed: ${String(error)}` });
+    logPanel.append({ level: "error", message: `Vast検証失敗: ${String(error)}` });
   }
 });
 
 document.getElementById("vast-generate-key")?.addEventListener("click", async () => {
   try {
-    logPanel.append({ level: "debug", message: "Clicked: SSH Generate Key" });
+    logPanel.append({ level: "debug", message: "クリック: SSHキー生成" });
     await window.api.vastGenerateSshKey();
-    logPanel.append({ level: "info", message: "SSH key generated" });
+    logPanel.append({ level: "info", message: "SSH キーを生成しました" });
   } catch (error) {
-    logPanel.append({ level: "error", message: `SSH key generation failed: ${String(error)}` });
+    logPanel.append({ level: "error", message: `SSH キー生成失敗: ${String(error)}` });
   }
 });
 
 document.getElementById("vast-register-key")?.addEventListener("click", async () => {
   try {
-    logPanel.append({ level: "debug", message: "Clicked: SSH Register Key" });
+    logPanel.append({ level: "debug", message: "クリック: SSHキー登録" });
     await window.api.vastRegisterSshKey();
-    logPanel.append({ level: "info", message: "SSH key registered" });
+    logPanel.append({ level: "info", message: "SSH キーを登録しました" });
   } catch (error) {
-    logPanel.append({ level: "error", message: `SSH key register failed: ${String(error)}` });
+    logPanel.append({ level: "error", message: `SSH キー登録失敗: ${String(error)}` });
   }
 });
 
 document.getElementById("vast-refresh-instances")?.addEventListener("click", async () => {
-  logPanel.append({ level: "debug", message: "Clicked: Refresh Instances" });
+  logPanel.append({ level: "debug", message: "クリック: インスタンス更新" });
   await instanceList.refresh();
 });
 
 document.getElementById("vast-search")?.addEventListener("click", async () => {
   const query = (document.getElementById("vast-template-search") as HTMLInputElement)?.value;
-  logPanel.append({ level: "debug", message: `Clicked: Search Templates query=${query ?? ""}` });
+  logPanel.append({ level: "debug", message: `クリック: テンプレート検索 query=${query ?? ""}` });
   await templateList.refresh(query || undefined);
 });
 
 document.getElementById("vast-refresh-templates")?.addEventListener("click", async () => {
-  logPanel.append({ level: "debug", message: "Clicked: Refresh Templates" });
+  logPanel.append({ level: "debug", message: "クリック: テンプレート更新" });
   await templateList.refresh();
 });
 
 document.getElementById("vast-refresh-costs")?.addEventListener("click", async () => {
-  logPanel.append({ level: "debug", message: "Clicked: Refresh Costs" });
+  logPanel.append({ level: "debug", message: "クリック: コスト更新" });
   await costList.refresh();
 });
 
@@ -261,7 +261,7 @@ document.getElementById("vast-export-costs")?.addEventListener("click", async ()
   try {
     await costList.export();
   } catch (error) {
-    logPanel.append({ level: "error", message: `Export costs failed: ${String(error)}` });
+    logPanel.append({ level: "error", message: `コスト出力失敗: ${String(error)}` });
   }
 });
 
@@ -269,12 +269,12 @@ document.getElementById("open-logs")?.addEventListener("click", async () => {
   try {
     const result = await window.api.openCrashLog();
     if (result.success) {
-      logPanel.append({ level: "info", message: `Opened log folder: ${result.path}` });
+      logPanel.append({ level: "info", message: `ログフォルダを開きました: ${result.path}` });
     } else {
-      logPanel.append({ level: "warn", message: `Could not open logs: ${result.error ?? "Unknown error"}` });
+      logPanel.append({ level: "warn", message: `ログを開けませんでした: ${result.error ?? "不明なエラー"}` });
     }
   } catch (error) {
-    logPanel.append({ level: "error", message: `Failed to open logs: ${String(error)}` });
+    logPanel.append({ level: "error", message: `ログオープン失敗: ${String(error)}` });
   }
 });
 
@@ -291,7 +291,7 @@ window.api.onError((payload) => {
 });
 
 window.api.onVastInstanceDestroyed(async (payload) => {
-  logPanel.append({ level: "warn", message: `Instance ${payload.id} destroyed by SSH failure. Refreshing list...` }, "main");
+  logPanel.append({ level: "warn", message: `インスタンス ${payload.id} がSSHエラーで破棄されました。リストを更新します...` }, "main");
   await instanceList.refresh();
 });
 

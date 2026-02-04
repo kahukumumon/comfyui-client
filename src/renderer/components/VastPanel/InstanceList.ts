@@ -17,21 +17,21 @@ export class InstanceList {
 
   async refresh(): Promise<void> {
     try {
-      setListState(this.container, "Loading instances...");
+      setListState(this.container, "インスタンスを読み込み中...");
       const instances = await window.api.vastListInstances();
       if (!instances || instances.length === 0) {
-        setListState(this.container, "No instances found.");
-        this.onLog({ level: "debug", message: "Instances refreshed: 0 items" });
+        setListState(this.container, "インスタンスが見つかりません。");
+        this.onLog({ level: "debug", message: "インスタンス更新完了: 0件" });
         return;
       }
       this.container.innerHTML = "";
       for (const instance of instances) {
         this.container.appendChild(this.createInstanceCard(instance));
       }
-      this.onLog({ level: "debug", message: `Instances refreshed: ${instances.length} items` });
+      this.onLog({ level: "debug", message: `インスタンス更新完了: ${instances.length}件` });
     } catch (error) {
-      this.onLog({ level: "error", message: `Vast list instances failed: ${String(error)}` });
-      setListState(this.container, "Failed to load instances.");
+      this.onLog({ level: "error", message: `インスタンス一覧取得失敗: ${String(error)}` });
+      setListState(this.container, "インスタンスの読み込みに失敗しました。");
     }
   }
 
@@ -60,16 +60,16 @@ export class InstanceList {
     reconfigureButton.textContent = "再設定";
     reconfigureButton.title = "SSH設定を再実行";
     reconfigureButton.addEventListener("click", async () => {
-      this.onLog({ level: "debug", message: `Clicked: Reconfigure SSH id=${instanceId}` });
+      this.onLog({ level: "debug", message: `クリック: SSH再設定 id=${instanceId}` });
       try {
         const result = await window.api.vastReconfigureSsh(Number(instanceId));
         if (result.success) {
-          this.onLog({ level: "info", message: `SSH reconfigure started: ${instanceId}` });
+          this.onLog({ level: "info", message: `SSH再設定開始: ${instanceId}` });
         } else {
-          this.onLog({ level: "error", message: `SSH reconfigure failed: ${result.error}` });
+          this.onLog({ level: "error", message: `SSH再設定失敗: ${result.error}` });
         }
       } catch (error) {
-        this.onLog({ level: "error", message: `SSH reconfigure failed: ${String(error)}` });
+        this.onLog({ level: "error", message: `SSH再設定失敗: ${String(error)}` });
       }
     });
 
@@ -77,13 +77,13 @@ export class InstanceList {
     stopButton.className = "outline instance-stop";
     stopButton.textContent = "終了";
     stopButton.addEventListener("click", async () => {
-      this.onLog({ level: "debug", message: `Clicked: Stop Instance id=${instanceId}` });
+      this.onLog({ level: "debug", message: `クリック: インスタンス停止 id=${instanceId}` });
       try {
         await window.api.vastDestroyInstance(Number(instanceId));
-        this.onLog({ level: "info", message: `Instance stopped: ${instanceId}` });
+        this.onLog({ level: "info", message: `インスタンス停止完了: ${instanceId}` });
         await this.refresh();
       } catch (error) {
-        this.onLog({ level: "error", message: `Stop instance failed: ${String(error)}` });
+        this.onLog({ level: "error", message: `インスタンス停止失敗: ${String(error)}` });
       }
     });
 
