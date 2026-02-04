@@ -49,7 +49,7 @@ export class ComfyUIMainCoordinator extends EventEmitter {
     this.extraPngInfo = this.loadExtraPngInfo();
     this.workflowBuilder = new WorkflowBuilder({
       workflowPath: config.workflow,
-      modelLoaderGroupsPath: path.resolve("out", "model_loader_groups.json")
+      modelLoaderGroupsPath: path.resolve("dist", "model_loader_groups.json")
     });
 
     // 既存のworkersを保持しつつ、config.serversに基づいて追加
@@ -250,13 +250,18 @@ export class ComfyUIMainCoordinator extends EventEmitter {
     }
     let waitCount = 0;
     while (this.running) {
+      // 利用可能なサーバーがない場合、状況をログに出力
+      waitCount += 1;
+
+      // ログ出力前に全サーバーのキュー状態を最新に更新
+      this.logger.info(`[サーバー待機] ${waitCount}回目 - キュー状態確認中...`);
+      await Promise.all(this.workers.map(w => w.updateQueueStatus()));
+
       const available = await this.queueMonitor.findAvailableServer();
       if (available) {
         return available;
       }
-      
-      // 利用可能なサーバーがない場合、状況をログに出力
-      waitCount += 1;
+
       const queueStatuses = await this.queueMonitor.getStatuses();
       const serverDetails = Object.entries(queueStatuses)
         .map(([serverId, status]) => `${serverId}(待機:${status.pending}, 実行中:${status.running})`)
