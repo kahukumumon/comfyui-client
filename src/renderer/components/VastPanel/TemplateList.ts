@@ -1,4 +1,4 @@
-import type { VastTemplate, LogEntry } from "../../../shared/types";
+import type { VastTemplate, VastInstance, LogEntry } from "../../../shared/types";
 import { formatValue, formatTrimmed } from "../../utils/formatters";
 import { setListState } from "../../utils/dom";
 
@@ -10,6 +10,16 @@ export class TemplateList {
   private onLog: (entry: LogEntry) => void;
   private hasAppliedDefaultGpu: boolean = false;
   private onInstanceStarted?: () => Promise<void>;
+
+  // Filter input elements
+  private minCpuRam?: HTMLInputElement;
+  private minCpuCores?: HTMLInputElement;
+  private maxDph?: HTMLInputElement;
+  private minInetDown?: HTMLInputElement;
+  private minInetUp?: HTMLInputElement;
+  private maxStorageCost?: HTMLInputElement;
+  private maxInetUpCost?: HTMLInputElement;
+  private maxInetDownCost?: HTMLInputElement;
 
   constructor(
     containerId: string,
@@ -28,6 +38,16 @@ export class TemplateList {
     this.gpuFilter = filterEl;
     this.onLog = onLog;
     this.onInstanceStarted = onInstanceStarted;
+
+    // Initialize filter input elements
+    this.minCpuRam = document.getElementById("vast-min-cpu-ram") as HTMLInputElement;
+    this.minCpuCores = document.getElementById("vast-min-cpu-cores") as HTMLInputElement;
+    this.maxDph = document.getElementById("vast-max-dph") as HTMLInputElement;
+    this.minInetDown = document.getElementById("vast-min-inet-down") as HTMLInputElement;
+    this.minInetUp = document.getElementById("vast-min-inet-up") as HTMLInputElement;
+    this.maxStorageCost = document.getElementById("vast-max-storage-cost") as HTMLInputElement;
+    this.maxInetUpCost = document.getElementById("vast-max-inet-up-cost") as HTMLInputElement;
+    this.maxInetDownCost = document.getElementById("vast-max-inet-down-cost") as HTMLInputElement;
   }
 
   async refresh(query?: string): Promise<void> {
@@ -35,17 +55,50 @@ export class TemplateList {
       setListState(this.container, "テンプレートを読み込み中...");
       const gpuName = this.resolveGpuName(query);
 
-      const templatesResult = await window.api.vastListTemplates({ gpuName, rentable: true }) as
-        | VastTemplate[]
-        | { offers?: VastTemplate[] };
+      // Build filter object from all filter inputs
+      const filters: Record<string, string | number | boolean | undefined> = {
+        gpuName,
+        rentable: true
+      };
+
+      // Add numeric filters if specified
+      // Min filters
+      if (this.minCpuRam?.value) filters.minCpuRam = Number(this.minCpuRam.value);
+      if (this.minCpuCores?.value) filters.minCpuCores = Number(this.minCpuCores.value);
+      if (this.minInetDown?.value) filters.minInetDown = Number(this.minInetDown.value);
+      if (this.minInetUp?.value) filters.minInetUp = Number(this.minInetUp.value);
+
+      // Max filters (cost-related)
+      if (this.maxDph?.value) filters.maxDphBase = Number(this.maxDph.value);
+      if (this.maxStorageCost?.value) filters.maxStorageCost = Number(this.maxStorageCost.value);
+      if (this.maxInetUpCost?.value) filters.maxInetUpCost = Number(this.maxInetUpCost.value);
+      if (this.maxInetDownCost?.value) filters.maxInetDownCost = Number(this.maxInetDownCost.value);
+
+      const [templatesResult, instances] = await Promise.all([
+        window.api.vastListTemplates(filters) as Promise<VastTemplate[] | { offers?: VastTemplate[] }>,
+        window.api.vastListInstances().catch((error) => {
+          this.onLog({ level: "warn", message: `起動中インスタンスの取得に失敗したため、除外せず表示します: ${String(error)}` });
+          return [] as VastInstance[];
+        })
+      ]);
       const templates = Array.isArray(templatesResult)
         ? templatesResult
         : Array.isArray(templatesResult?.offers)
           ? templatesResult.offers
           : [];
+      const activeMachineIds = new Set(
+        instances
+          .map((instance) => Number(instance.machine_id))
+          .filter((machineId) => Number.isFinite(machineId))
+      );
 
       let filtered = templates.filter((template) => Boolean(template.rentable));
       filtered = this.applyFilter(filtered);
+      filtered = filtered.filter((template) => {
+        const machineId = Number(template.machine_id);
+        return !Number.isFinite(machineId) || !activeMachineIds.has(machineId);
+      });
+      filtered.sort((a, b) => this.getGpuCostPerHour(a) - this.getGpuCostPerHour(b));
 
       if (!filtered || filtered.length === 0) {
         setListState(this.container, "テンプレートが見つかりません。");
@@ -99,6 +152,11 @@ export class TemplateList {
       const numGpus = Number(template["num_gpus"] ?? template["gpus"] ?? 0);
       return gpuName.includes(filterValueLower) && (Number.isNaN(numGpus) || numGpus === 1);
     });
+  }
+
+  private getGpuCostPerHour(template: VastTemplate): number {
+    const cost = Number(template.dph_base ?? template.hourly_cost);
+    return Number.isFinite(cost) ? cost : Number.POSITIVE_INFINITY;
   }
 
   private createTemplateCard(template: VastTemplate): HTMLDivElement {
@@ -160,19 +218,19 @@ export class TemplateList {
       table,
       "inet_down",
       template.inet_down,
-      "internet_up_cost_per_gb",
-      template.inet_up_cost ? template.inet_up_cost / 10 : 0,
+      "internet_down_cost_per_gb",
+      template.inet_down_cost ? template.inet_down_cost / 10 : 0,
       "inet_down",
-      "inet_up_cost"
+      "inet_down_cost"
     );
     this.addRow(
       table,
       "inet_up",
       template.inet_up,
-      "internet_down_cost_per_gb",
-      template.inet_down_cost ? template.inet_down_cost / 10 : 0,
+      "internet_up_cost_per_gb",
+      template.inet_up_cost ? template.inet_up_cost / 10 : 0,
       "inet_up",
-      "inet_down_cost"
+      "inet_up_cost"
     );
 
     const startButton = this.createStartButton(template);

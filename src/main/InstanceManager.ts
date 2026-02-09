@@ -332,6 +332,41 @@ export class InstanceManager extends EventEmitter {
     return instance;
   }
 
+  async prepareComfyUiServer(instanceId: number, timeoutMs = 10 * 60 * 1000): Promise<VastInstance> {
+    this.logInfo(`prepareComfyUiServer starting for instance ${instanceId}`);
+    this.instanceStatusMap.set(instanceId, "preparing");
+    this.emit("instance-status-changed", { id: instanceId, status: "preparing" });
+
+    const intervalMs = 10000;
+    const startedAt = Date.now();
+
+    while (Date.now() - startedAt < timeoutMs) {
+      const instance = await this.client.getInstance(instanceId);
+      instance.instanceStatus = this.instanceStatusMap.get(instanceId) ?? instance.instanceStatus;
+
+      const publicIp = instance.public_ip;
+      const port8080 = instance.ports?.["8080/tcp"]?.[0]?.HostPort;
+      if (publicIp && port8080) {
+        instance.comfyUiAddress = `http://${publicIp}:${port8080}`;
+        this.logInfo(`Instance ${instance.id}: ComfyUI address set to ${instance.comfyUiAddress}`);
+        this.instanceStatusMap.set(instanceId, "ready");
+        instance.instanceStatus = "ready";
+        this.emit("instance-status-changed", { id: instanceId, status: "ready" });
+        this.emitInstanceReady(instance);
+        return instance;
+      }
+
+      this.logInfo(
+        `Instance ${instanceId}: waiting for ComfyUI endpoint info (public_ip=${publicIp ?? "-"}, port=${port8080 ?? "-"})`
+      );
+      await this.sleep(intervalMs);
+    }
+
+    this.instanceStatusMap.set(instanceId, "error");
+    this.emit("instance-status-changed", { id: instanceId, status: "error" });
+    throw new Error(`Instance ${instanceId} did not expose ComfyUI endpoint within timeout`);
+  }
+
   emitInstanceReady(instance: VastInstance): void {
     this.emit("instance-ready", instance);
   }

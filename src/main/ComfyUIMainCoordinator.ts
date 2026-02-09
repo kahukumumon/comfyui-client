@@ -48,8 +48,7 @@ export class ComfyUIMainCoordinator extends EventEmitter {
     const config = this.configManager.loadConfig();
     this.extraPngInfo = this.loadExtraPngInfo();
     this.workflowBuilder = new WorkflowBuilder({
-      workflowPath: config.workflow,
-      modelLoaderGroupsPath: path.resolve("dist", "model_loader_groups.json")
+      workflowPath: config.workflow
     });
 
     // 既存のworkersを保持しつつ、config.serversに基づいて追加

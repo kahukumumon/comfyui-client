@@ -31,6 +31,8 @@ type Api = {
   onVastInstanceDestroyed: (callback: (payload: { id: number }) => void) => void;
   vastGetConfig: () => Promise<{ apiKey: string; costLimitUsd: number; autoStopOnLimit?: boolean }>;
   vastSaveConfig: (config: { apiKey: string; costLimitUsd: number; autoStopOnLimit?: boolean }) => Promise<{ success: boolean }>;
+  vastGetSearchParams: () => Promise<import("../shared/types").VastSearchParams>;
+  vastSaveSearchParams: (params: import("../shared/types").VastSearchParams) => Promise<{ success: boolean }>;
   vastValidateKey: () => Promise<{ success: boolean }>;
   vastGenerateSshKey: () => Promise<{ publicKey: string; privateKeyPath: string }>;
   vastRegisterSshKey: () => Promise<{ success: boolean }>;

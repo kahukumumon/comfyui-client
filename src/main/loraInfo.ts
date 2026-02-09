@@ -20,7 +20,6 @@ export const LORA_INFO: Record<string, string[]> = {
     './easy_wan22_download.sh huggingface "nashikone/iroiroLoRA" "after_anal_wanvideo_i2v_v2.safetensors" "/notebooks/wan22/Model/loras/Nashikone-I2vWan21/A" "Wan2.1_i2v_720p_14B_fp16/A" &'
   ],
   '種付けプレス': [
-    
     './easy_wan22_download.sh file "https://aivideo-paperspace.sfo3.cdn.digitaloceanspaces.com/Model/loras/Nsfw/MatingPress-H.safetensors" "/notebooks/wan22/Model/loras/Nsfw/MatingPress-H.safetensors" "MatingPress-H.safetensors" &',
     './easy_wan22_download.sh file "https://aivideo-paperspace.sfo3.cdn.digitaloceanspaces.com/Model/loras/Nsfw/MatingPress-L.safetensors" "/notebooks/wan22/Model/loras/Nsfw/MatingPress-L.safetensors" "MatingPress-L.safetensors" &'
   ],

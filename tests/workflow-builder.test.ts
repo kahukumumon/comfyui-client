@@ -45,7 +45,6 @@ describe("WorkflowBuilder", () => {
   it("skips nodes based on model loader groups", () => {
     const dir = makeTempDir();
     const workflowPath = path.join(dir, "workflow.json");
-    const groupsPath = path.join(dir, "model_loader_groups.json");
 
     const base = {
       "1": { class_type: "Node", inputs: {} },
@@ -60,9 +59,8 @@ describe("WorkflowBuilder", () => {
       }
     ];
     writeJson(workflowPath, base);
-    writeJson(groupsPath, groups);
 
-    const builder = new WorkflowBuilder({ workflowPath, modelLoaderGroupsPath: groupsPath });
+    const builder = new WorkflowBuilder({ workflowPath, modelLoaderGroups: groups });
     const result = builder.build("uploaded.png", "C:/images/other/source.png");
 
     expect(result["2"]).toBeUndefined();

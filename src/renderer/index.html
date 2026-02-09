@@ -143,18 +143,70 @@
           </div>
 
           <section class="panel">
-            <div class="templates-header">
-              <h2>インスタンス検索</h2>
-              <select id="vast-gpu-filter">
-                <option value="all">全 GPU</option>
-                <option value="RTX 4080">RTX 4080 (1x)</option>
-                <option value="RTX 4080S">RTX 4080S (1x)</option>
-                <option value="RTX 4090" selected>RTX 4090 (1x)</option>
-                <option value="RTX 4090D">RTX 4090D (1x)</option>
-                <option value="RTX 5080">RTX 5080 (1x)</option>
-                <option value="RTX 5090">RTX 5090 (1x)</option>
-              </select>
-              <button id="vast-refresh-templates" class="ghost">更新</button>
+            <div class="template-filters">
+              <h3>インスタンス検索</h3>
+              <div class="filter-row">
+                <div class="filter-group">
+                  <label>GPU</label>
+                  <select id="vast-gpu-filter" class="filter-select">
+                    <option value="all">全 GPU</option>
+                    <option value="RTX 4080">RTX 4080 (1x)</option>
+                    <option value="RTX 4080S">RTX 4080S (1x)</option>
+                    <option value="RTX 4090" selected>RTX 4090 (1x)</option>
+                    <option value="RTX 4090D">RTX 4090D (1x)</option>
+                    <option value="RTX 5080">RTX 5080 (1x)</option>
+                    <option value="RTX 5090">RTX 5090 (1x)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="filter-row">
+                <div class="filter-group">
+                  <label>CPU コア数</label>
+                  <input id="vast-min-cpu-cores" type="number" min="0" step="1" placeholder="最小" />
+                </div>
+                <div class="filter-group">
+                  <label>GPUコスト ($/h)</label>
+                  <input id="vast-max-dph" type="number" min="0" step="0.01" placeholder="最大" />
+                </div>
+              </div>
+              <div class="filter-row">
+                <div class="filter-group">
+                  <label>CPU RAM (GB)</label>
+                  <input id="vast-min-cpu-ram" type="number" min="0" step="1" placeholder="最小" />
+                </div>
+                <div class="filter-group">
+                  <label>ストレージコスト ($/h)</label>
+                  <input id="vast-max-storage-cost" type="number" min="0" step="0.01" placeholder="最大" />
+                </div>
+              </div>
+              <div class="filter-row">
+                <div class="filter-group">
+                  <label>ダウンロード帯域 (Mbps)</label>
+                  <input id="vast-min-inet-down" type="number" min="0" step="1" placeholder="最小" />
+                </div>
+                <div class="filter-group">
+                  <label>アップロードコスト ($/GB)</label>
+                  <input id="vast-max-inet-up-cost" type="number" min="0" step="0.01" placeholder="最大" />
+                </div>
+              </div>
+              <div class="filter-row">
+                <div class="filter-group">
+                  <label>アップロード帯域 (Mbps)</label>
+                  <input id="vast-min-inet-up" type="number" min="0" step="1" placeholder="最小" />
+                </div>
+                <div class="filter-group">
+                  <label>ダウンロードコスト ($/GB)</label>
+                  <input id="vast-max-inet-down-cost" type="number" min="0" step="0.01" placeholder="最大" />
+                </div>
+              </div>
+              <div class="filter-row">
+                <div class="filter-group">
+                  <button id="vast-refresh-templates" class="primary">更新</button>
+                </div>
+                <div class="filter-group">
+                  <button id="vast-clear-filters" class="ghost outline">クリア</button>
+                </div>
+              </div>
             </div>
             <div id="vast-templates" class="list"></div>
           </section>

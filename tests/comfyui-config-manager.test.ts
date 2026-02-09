@@ -38,6 +38,19 @@ describe("ComfyUIConfigManager", () => {
     expect(updated.input_dir).toBe("C:/images");
   });
 
+  it("normalizes server URL trailing slash on save", () => {
+    const dir = makeTempDir();
+    const configPath = path.join(dir, "config.json");
+    const manager = new ComfyUIConfigManager(configPath);
+    const config = makeConfig();
+    config.servers = [{ id: "s1", url: "https://example.com/" }];
+
+    manager.saveConfig(config);
+    const loaded = manager.loadConfig();
+
+    expect(loaded.servers[0].url).toBe("https://example.com");
+  });
+
   it("rejects invalid config", () => {
     const dir = makeTempDir();
     const configPath = path.join(dir, "config.json");

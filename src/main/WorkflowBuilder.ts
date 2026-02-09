@@ -1,12 +1,13 @@
 import fs from "fs";
 import { WorkflowGraph, ModelLoaderGroup } from "../shared/types";
+import { MODEL_LOADER_GROUPS } from "../shared/modelLoaderGroups";
 import { removeSwitchNodes, listConnectionInputsForBypass, replaceReferencesForBypass } from "./SwitchRemover";
 
 export interface WorkflowBuilderOptions {
   workflowPath: string;
   loadNodeId?: string;
   seedNodeId?: string;
-  modelLoaderGroupsPath?: string;
+  modelLoaderGroups?: ModelLoaderGroup[];
 }
 
 export class WorkflowBuilder {
@@ -19,22 +20,12 @@ export class WorkflowBuilder {
     this.baseWorkflow = WorkflowBuilder.loadWorkflow(options.workflowPath);
     this.loadNodeId = options.loadNodeId ?? "2";
     this.seedNodeId = options.seedNodeId ?? "3";
-    this.modelLoaderGroups = options.modelLoaderGroupsPath
-      ? WorkflowBuilder.loadModelLoaderGroups(options.modelLoaderGroupsPath)
-      : [];
+    this.modelLoaderGroups = options.modelLoaderGroups ?? MODEL_LOADER_GROUPS;
   }
 
   static loadWorkflow(workflowPath: string): WorkflowGraph {
     const raw = fs.readFileSync(workflowPath, "utf-8");
     return JSON.parse(raw) as WorkflowGraph;
-  }
-
-  static loadModelLoaderGroups(filePath: string): ModelLoaderGroup[] {
-    if (!fs.existsSync(filePath)) {
-      return [];
-    }
-    const raw = fs.readFileSync(filePath, "utf-8");
-    return JSON.parse(raw) as ModelLoaderGroup[];
   }
 
   build(uploadedImageName: string, sourceImagePath: string): WorkflowGraph {
@@ -55,6 +46,20 @@ export class WorkflowBuilder {
           image: uploadedImageName
         }
       };
+    }
+
+    // 動的にfilename_prefixを設定（ノード314）
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    const hour = String(now.getHours()).padStart(2, '0');
+    const minute = String(now.getMinutes()).padStart(2, '0');
+    const second = String(now.getSeconds()).padStart(2, '0');
+    const filenamePrefix = `${year}-${month}-${day}/${month}${day}_${hour}${minute}${second}_Share`;
+    
+    if (graph["314"]?.inputs) {
+      graph["314"].inputs.filename_prefix = filenamePrefix;
     }
 
     const skipIds = this.collectSkipNodeIdsForPath(sourceImagePath);

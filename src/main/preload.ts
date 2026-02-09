@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { Config, VastConfig } from "../shared/types";
+import { Config, VastConfig, VastSearchParams } from "../shared/types";
 
 contextBridge.exposeInMainWorld("api", {
   getConfig: (): Promise<Config> => ipcRenderer.invoke("get-config"),
@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld("api", {
   vastGetConfig: (): Promise<VastConfig> => ipcRenderer.invoke("vast-get-config"),
   vastSaveConfig: (config: VastConfig): Promise<{ success: boolean }> =>
     ipcRenderer.invoke("vast-save-config", config),
+  vastGetSearchParams: (): Promise<VastSearchParams> => ipcRenderer.invoke("vast-get-search-params"),
+  vastSaveSearchParams: (params: VastSearchParams): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke("vast-save-search-params", params),
   vastValidateKey: (): Promise<{ success: boolean }> => ipcRenderer.invoke("vast-validate-key"),
   vastGenerateSshKey: (): Promise<{ publicKey: string; privateKeyPath: string }> =>
     ipcRenderer.invoke("vast-generate-ssh-key"),

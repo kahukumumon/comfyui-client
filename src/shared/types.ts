@@ -12,6 +12,7 @@ export interface Config {
   ssh_upload_dir?: string;
   lora_command?: string;
   civitai_api_key?: string;
+  vast_api_key?: string;
   output_dir?: string;
 }
 
@@ -39,12 +40,24 @@ export type ExtraPngInfo = Record<string, unknown>;
 
 export type LogEntry = { level: string; message: string };
 
+export interface VastSearchParams {
+  minCpuCores?: number;
+  minCpuRam?: number;
+  minInetDown?: number;
+  minInetUp?: number;
+  maxDphBase?: number;
+  maxStorageCost?: number;
+  maxInetUpCost?: number;
+  maxInetDownCost?: number;
+}
+
 export interface VastConfig {
   apiKey: string;
   costLimitUsd: number;
   sshPublicKey?: string;
   sshPrivateKeyPath?: string;
   autoStopOnLimit?: boolean;
+  searchParams?: VastSearchParams;
 }
 
 export interface VastPortMapping {
@@ -77,6 +90,26 @@ export interface VastInstance {
 export interface VastTemplateFilter {
   gpuName?: string;
   rentable?: boolean;
+  minCpuRam?: number;
+  maxCpuRam?: number;
+  minCpuCores?: number;
+  maxCpuCores?: number;
+  minGpuRam?: number;
+  maxGpuRam?: number;
+  minDphBase?: number;
+  maxDphBase?: number;
+  minDisk?: number;
+  maxDisk?: number;
+  minInetDown?: number;
+  maxInetDown?: number;
+  minInetUp?: number;
+  maxInetUp?: number;
+  minStorageCost?: number;
+  maxStorageCost?: number;
+  minInetUpCost?: number;
+  maxInetUpCost?: number;
+  minInetDownCost?: number;
+  maxInetDownCost?: number;
 }
 
 export interface VastTemplate {

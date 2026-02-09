@@ -81,6 +81,127 @@ export class VastAPIClient {
     if (gpuName) {
       body.gpu_name = { eq: gpuName };
     }
+
+    // CPU RAM フィルタ
+    if (filters.minCpuRam !== undefined || filters.maxCpuRam !== undefined) {
+      const cpuRamFilter: Record<string, unknown> = {};
+      if (filters.minCpuRam !== undefined) {
+        cpuRamFilter.gte = filters.minCpuRam;
+      }
+      if (filters.maxCpuRam !== undefined) {
+        cpuRamFilter.lte = filters.maxCpuRam;
+      }
+      body.cpu_ram = cpuRamFilter;
+    }
+
+    // CPU cores フィルタ
+    if (filters.minCpuCores !== undefined || filters.maxCpuCores !== undefined) {
+      const cpuCoresFilter: Record<string, unknown> = {};
+      if (filters.minCpuCores !== undefined) {
+        cpuCoresFilter.gte = filters.minCpuCores;
+      }
+      if (filters.maxCpuCores !== undefined) {
+        cpuCoresFilter.lte = filters.maxCpuCores;
+      }
+      body.cpu_cores_effective = cpuCoresFilter;
+    }
+
+    // GPU RAM フィルタ
+    if (filters.minGpuRam !== undefined || filters.maxGpuRam !== undefined) {
+      const gpuRamFilter: Record<string, unknown> = {};
+      if (filters.minGpuRam !== undefined) {
+        gpuRamFilter.gte = filters.minGpuRam;
+      }
+      if (filters.maxGpuRam !== undefined) {
+        gpuRamFilter.lte = filters.maxGpuRam;
+      }
+      body.gpu_ram = gpuRamFilter;
+    }
+
+    // 価格フィルタ
+    if (filters.minDphBase !== undefined || filters.maxDphBase !== undefined) {
+      const dphFilter: Record<string, unknown> = {};
+      if (filters.minDphBase !== undefined) {
+        dphFilter.gte = filters.minDphBase;
+      }
+      if (filters.maxDphBase !== undefined) {
+        dphFilter.lte = filters.maxDphBase;
+      }
+      body.dph_base = dphFilter;
+    }
+
+    // ディスク容量フィルタ
+    if (filters.minDisk !== undefined || filters.maxDisk !== undefined) {
+      const diskFilter: Record<string, unknown> = {};
+      if (filters.minDisk !== undefined) {
+        diskFilter.gte = filters.minDisk;
+      }
+      if (filters.maxDisk !== undefined) {
+        diskFilter.lte = filters.maxDisk;
+      }
+      body.disk = diskFilter;
+    }
+
+    // ネットワーク帯域フィルタ（ダウンロード）
+    if (filters.minInetDown !== undefined || filters.maxInetDown !== undefined) {
+      const inetDownFilter: Record<string, unknown> = {};
+      if (filters.minInetDown !== undefined) {
+        inetDownFilter.gte = filters.minInetDown;
+      }
+      if (filters.maxInetDown !== undefined) {
+        inetDownFilter.lte = filters.maxInetDown;
+      }
+      body.inet_down = inetDownFilter;
+    }
+
+    // ネットワーク帯域フィルタ（アップロード）
+    if (filters.minInetUp !== undefined || filters.maxInetUp !== undefined) {
+      const inetUpFilter: Record<string, unknown> = {};
+      if (filters.minInetUp !== undefined) {
+        inetUpFilter.gte = filters.minInetUp;
+      }
+      if (filters.maxInetUp !== undefined) {
+        inetUpFilter.lte = filters.maxInetUp;
+      }
+      body.inet_up = inetUpFilter;
+    }
+
+    // ストレージコストフィルタ
+    if (filters.minStorageCost !== undefined || filters.maxStorageCost !== undefined) {
+      const storageCostFilter: Record<string, unknown> = {};
+      if (filters.minStorageCost !== undefined) {
+        storageCostFilter.gte = filters.minStorageCost;
+      }
+      if (filters.maxStorageCost !== undefined) {
+        storageCostFilter.lte = filters.maxStorageCost;
+      }
+      body.storage_cost = storageCostFilter;
+    }
+
+    // ネットワークアップロードコストフィルタ
+    if (filters.minInetUpCost !== undefined || filters.maxInetUpCost !== undefined) {
+      const inetUpCostFilter: Record<string, unknown> = {};
+      if (filters.minInetUpCost !== undefined) {
+        inetUpCostFilter.gte = filters.minInetUpCost;
+      }
+      if (filters.maxInetUpCost !== undefined) {
+        inetUpCostFilter.lte = filters.maxInetUpCost;
+      }
+      body.inet_up_cost = inetUpCostFilter;
+    }
+
+    // ネットワークダウンロードコストフィルタ
+    if (filters.minInetDownCost !== undefined || filters.maxInetDownCost !== undefined) {
+      const inetDownCostFilter: Record<string, unknown> = {};
+      if (filters.minInetDownCost !== undefined) {
+        inetDownCostFilter.gte = filters.minInetDownCost;
+      }
+      if (filters.maxInetDownCost !== undefined) {
+        inetDownCostFilter.lte = filters.maxInetDownCost;
+      }
+      body.inet_down_cost = inetDownCostFilter;
+    }
+
     const response = await this.api.post("/bundles/", body);
     const offers = Array.isArray(response.data?.offers)
       ? response.data.offers

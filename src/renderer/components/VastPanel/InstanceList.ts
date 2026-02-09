@@ -58,18 +58,18 @@ export class InstanceList {
     const reconfigureButton = document.createElement("button");
     reconfigureButton.className = "outline instance-reconfigure";
     reconfigureButton.textContent = "再設定";
-    reconfigureButton.title = "SSH設定を再実行";
+    reconfigureButton.title = "ComfyUI接続情報を再取得";
     reconfigureButton.addEventListener("click", async () => {
-      this.onLog({ level: "debug", message: `クリック: SSH再設定 id=${instanceId}` });
+      this.onLog({ level: "debug", message: `クリック: ComfyUI再設定 id=${instanceId}` });
       try {
         const result = await window.api.vastReconfigureSsh(Number(instanceId));
         if (result.success) {
-          this.onLog({ level: "info", message: `SSH再設定開始: ${instanceId}` });
+          this.onLog({ level: "info", message: `ComfyUI再設定開始: ${instanceId}` });
         } else {
-          this.onLog({ level: "error", message: `SSH再設定失敗: ${result.error}` });
+          this.onLog({ level: "error", message: `ComfyUI再設定失敗: ${result.error}` });
         }
       } catch (error) {
-        this.onLog({ level: "error", message: `SSH再設定失敗: ${String(error)}` });
+        this.onLog({ level: "error", message: `ComfyUI再設定失敗: ${String(error)}` });
       }
     });
 

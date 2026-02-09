@@ -1,7 +1,7 @@
 {
-  "input_dir": "C:\\Users\\mixit\\Pictures\\videomaker_test",
+  "input_dir": "C:\\Users\\mixit\\Pictures\\みなみメイド",
   "workflow": "C:\\data\\API.json",
-  "loop": 2,
+  "loop": 7,
   "servers": [],
   "lora_selections": [
     "汎用挿入",
@@ -53,7 +53,8 @@
     "主観挿入"
   ],
   "ssh_upload_dir": "C:\\data\\code\\comfyui-client\\send_file",
-  "output_dir": "C:\\Users\\mixit\\Pictures\\videomaker_out",
+  "output_dir": "C:\\Users\\mixit\\Videos\\新しいフォルダー (3)",
   "lora_command": "cd wan22;bash easy_wan22_installer.sh",
-  "civitai_api_key": "a72ae4516e8726ca11995c56719ea8f9"
+  "civitai_api_key": "a72ae4516e8726ca11995c56719ea8f9",
+  "vast_api_key": "146f86cfe1b2ef1ad3b7e78780ae3001f78cbea51fe4ea6061fbe969af705ff4"
 }

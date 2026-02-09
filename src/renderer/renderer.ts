@@ -105,6 +105,41 @@ async function loadVastConfig(): Promise<void> {
     vastApiKey.value = config.apiKey ?? "";
     vastCostLimit.value = String(config.costLimitUsd ?? 0);
     vastAutoStop.checked = Boolean(config.autoStopOnLimit);
+
+    // 検索パラメータを読み込む
+    const searchParams = await window.api.vastGetSearchParams();
+    if (searchParams.minCpuCores) {
+      const el = document.getElementById("vast-min-cpu-cores") as HTMLInputElement;
+      if (el) el.value = String(searchParams.minCpuCores);
+    }
+    if (searchParams.minCpuRam) {
+      const el = document.getElementById("vast-min-cpu-ram") as HTMLInputElement;
+      if (el) el.value = String(searchParams.minCpuRam);
+    }
+    if (searchParams.minInetDown) {
+      const el = document.getElementById("vast-min-inet-down") as HTMLInputElement;
+      if (el) el.value = String(searchParams.minInetDown);
+    }
+    if (searchParams.minInetUp) {
+      const el = document.getElementById("vast-min-inet-up") as HTMLInputElement;
+      if (el) el.value = String(searchParams.minInetUp);
+    }
+    if (searchParams.maxDphBase) {
+      const el = document.getElementById("vast-max-dph") as HTMLInputElement;
+      if (el) el.value = String(searchParams.maxDphBase);
+    }
+    if (searchParams.maxStorageCost) {
+      const el = document.getElementById("vast-max-storage-cost") as HTMLInputElement;
+      if (el) el.value = String(searchParams.maxStorageCost);
+    }
+    if (searchParams.maxInetUpCost) {
+      const el = document.getElementById("vast-max-inet-up-cost") as HTMLInputElement;
+      if (el) el.value = String(searchParams.maxInetUpCost);
+    }
+    if (searchParams.maxInetDownCost) {
+      const el = document.getElementById("vast-max-inet-down-cost") as HTMLInputElement;
+      if (el) el.value = String(searchParams.maxInetDownCost);
+    }
   } catch (error) {
     logPanel.append({ level: "warn", message: `Vast設定が見つかりません。デフォルト値を使用します: ${String(error)}` });
     vastApiKey.value = "";
@@ -249,7 +284,59 @@ document.getElementById("vast-search")?.addEventListener("click", async () => {
 
 document.getElementById("vast-refresh-templates")?.addEventListener("click", async () => {
   logPanel.append({ level: "debug", message: "クリック: テンプレート更新" });
+
+  // 検索パラメータを保存
+  try {
+    const minCpuCores = Number((document.getElementById("vast-min-cpu-cores") as HTMLInputElement)?.value || 0);
+    const minCpuRam = Number((document.getElementById("vast-min-cpu-ram") as HTMLInputElement)?.value || 0);
+    const minInetDown = Number((document.getElementById("vast-min-inet-down") as HTMLInputElement)?.value || 0);
+    const minInetUp = Number((document.getElementById("vast-min-inet-up") as HTMLInputElement)?.value || 0);
+    const maxDphBase = Number((document.getElementById("vast-max-dph") as HTMLInputElement)?.value || 0);
+    const maxStorageCost = Number((document.getElementById("vast-max-storage-cost") as HTMLInputElement)?.value || 0);
+    const maxInetUpCost = Number((document.getElementById("vast-max-inet-up-cost") as HTMLInputElement)?.value || 0);
+    const maxInetDownCost = Number((document.getElementById("vast-max-inet-down-cost") as HTMLInputElement)?.value || 0);
+
+    const searchParams = {
+      minCpuCores: minCpuCores || undefined,
+      minCpuRam: minCpuRam || undefined,
+      minInetDown: minInetDown || undefined,
+      minInetUp: minInetUp || undefined,
+      maxDphBase: maxDphBase || undefined,
+      maxStorageCost: maxStorageCost || undefined,
+      maxInetUpCost: maxInetUpCost || undefined,
+      maxInetDownCost: maxInetDownCost || undefined
+    };
+
+    await window.api.vastSaveSearchParams(searchParams);
+    logPanel.append({ level: "info", message: "検索パラメータを保存しました" });
+  } catch (error) {
+    logPanel.append({ level: "error", message: `検索パラメータ保存失敗: ${String(error)}` });
+  }
+
   await templateList.refresh();
+});
+
+document.getElementById("vast-clear-filters")?.addEventListener("click", async () => {
+  logPanel.append({ level: "debug", message: "クリック: フィルタクリア" });
+
+  // Clear all filter inputs
+  const filterIds = [
+    "vast-min-cpu-ram",
+    "vast-min-cpu-cores",
+    "vast-max-dph",
+    "vast-min-inet-down",
+    "vast-min-inet-up",
+    "vast-max-storage-cost",
+    "vast-max-inet-up-cost",
+    "vast-max-inet-down-cost"
+  ];
+
+  filterIds.forEach(id => {
+    const el = document.getElementById(id) as HTMLInputElement;
+    if (el) el.value = "";
+  });
+
+  logPanel.append({ level: "info", message: "フィルタをクリアしました" });
 });
 
 document.getElementById("vast-refresh-costs")?.addEventListener("click", async () => {

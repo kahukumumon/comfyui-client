@@ -74,7 +74,7 @@ import { InstanceManager } from "./InstanceManager";
 import { CostTracker } from "./CostTracker";
 import { AutoWorkflowIntegration } from "./AutoWorkflowIntegration";
 import { buildLoraDownloadScript, getLoraOptions } from "./LoraScriptBuilder";
-import { Config, VastConfig } from "../shared/types";
+import { Config, VastConfig, VastSearchParams } from "../shared/types";
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -182,23 +182,6 @@ function loadLoraOptions(): string[] {
   return getLoraOptions();
 }
 
-/**
- * SSH関連エラーかどうかを判定
- */
-function isSshError(error: unknown): boolean {
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    return msg.includes("ssh") ||
-           msg.includes("channel") ||
-           msg.includes("econnrefused") ||
-           msg.includes("econnreset") ||
-           msg.includes("connection lost") ||
-           msg.includes("timeout") ||
-           msg.includes("socket");
-  }
-  return false;
-}
-
 async function runVastSetupOnInstance(instanceId: number): Promise<void> {
   const MAX_RETRIES = 3;
   const RETRY_DELAY_MS = 30 * 1000; // 30秒待機
@@ -208,28 +191,27 @@ async function runVastSetupOnInstance(instanceId: number): Promise<void> {
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
       logger.info(`runVastSetupOnInstance called for instance ${instanceId} (attempt ${attempt}/${MAX_RETRIES})`);
-      const config = configManager.loadConfig();
-      logger.info(`Config loaded: ssh_upload_dir=${config.ssh_upload_dir}, civitai_api_key=${config.civitai_api_key ? 'set' : 'not set'}`);
-      const selections = config.lora_selections ?? [];
-      logger.info(`Lora selections: ${selections.length} items`);
-      const script = buildLoraDownloadScript(selections);
-      logger.info(`Lora script generated: ${script.length} bytes`);
-
-      const vastConfig = vastConfigManager.getConfig();
-      logger.info(`Vast config loaded: sshPrivateKeyPath=${vastConfig.sshPrivateKeyPath}`);
-      if (!vastConfig.sshPrivateKeyPath) {
-        throw new Error("SSH private key path is missing");
-      }
-      const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
-      logger.info(`SSH private key read: ${privateKey.length} bytes`);
       const manager = getInstanceManager();
+      const config = configManager.loadConfig();
+      const vastConfig = vastConfigManager.getConfig();
+      if (!vastConfig.sshPrivateKeyPath) {
+        throw new Error("SSH private key path is not configured");
+      }
+      if (!fs.existsSync(vastConfig.sshPrivateKeyPath)) {
+        throw new Error(`SSH private key file not found: ${vastConfig.sshPrivateKeyPath}`);
+      }
+
+      const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
+      const loraScript = buildLoraDownloadScript(config.lora_selections ?? []);
+
       logger.info(`Calling manager.runVastSetup for instance ${instanceId}...`);
       await manager.runVastSetup(instanceId, {
         sshUploadDir: config.ssh_upload_dir,
         civitaiApiKey: config.civitai_api_key,
         runCommands: config.lora_command,
-        loraScript: script,
-        privateKey
+        loraScript,
+        privateKey,
+        sshUsername: "root"
       });
       logger.info(`runVastSetup completed for instance ${instanceId}`);
       return; // 成功したら関数を終了
@@ -237,18 +219,43 @@ async function runVastSetupOnInstance(instanceId: number): Promise<void> {
       lastError = error instanceof Error ? error : new Error(String(error));
       logger.error(`runVastSetupOnInstance error for instance ${instanceId} (attempt ${attempt}/${MAX_RETRIES}): ${lastError.message}`);
       
-      // SSH関連エラーかつリトライ可能なら再試行
-      if (isSshError(lastError) && attempt < MAX_RETRIES) {
-        logger.info(`SSH error detected. Waiting ${RETRY_DELAY_MS / 1000}s before retry...`);
+      if (attempt < MAX_RETRIES) {
+        logger.info(`Waiting ${RETRY_DELAY_MS / 1000}s before retry...`);
         await sleep(RETRY_DELAY_MS);
         logger.info(`Retrying setup for instance ${instanceId}...`);
         continue;
       }
-      
-      // SSHエラー以外、または最後のリトライなら失敗
-      if (!isSshError(lastError)) {
-        logger.error(`Non-SSH error occurred. Not retrying.`);
+
+      throw lastError;
+    }
+  }
+}
+
+async function refreshComfyUiEndpointOnInstance(instanceId: number): Promise<void> {
+  const MAX_RETRIES = 3;
+  const RETRY_DELAY_MS = 30 * 1000; // 30秒待機
+
+  let lastError: Error | null = null;
+
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      logger.info(`refreshComfyUiEndpointOnInstance called for instance ${instanceId} (attempt ${attempt}/${MAX_RETRIES})`);
+      const manager = getInstanceManager();
+      logger.info(`Calling manager.prepareComfyUiServer for instance ${instanceId}...`);
+      await manager.prepareComfyUiServer(instanceId);
+      logger.info(`prepareComfyUiServer completed for instance ${instanceId}`);
+      return;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      logger.error(`refreshComfyUiEndpointOnInstance error for instance ${instanceId} (attempt ${attempt}/${MAX_RETRIES}): ${lastError.message}`);
+
+      if (attempt < MAX_RETRIES) {
+        logger.info(`Waiting ${RETRY_DELAY_MS / 1000}s before retry...`);
+        await sleep(RETRY_DELAY_MS);
+        logger.info(`Retrying endpoint refresh for instance ${instanceId}...`);
+        continue;
       }
+
       throw lastError;
     }
   }
@@ -575,6 +582,17 @@ app.whenReady().then(() => {
     return { success: true };
   });
 
+  ipcMain.handle("vast-get-search-params", () => {
+    logger.info("IPC vast-get-search-params");
+    return vastConfigManager.getSearchParams();
+  });
+
+  ipcMain.handle("vast-save-search-params", (_event, params: VastSearchParams) => {
+    logger.info(`IPC vast-save-search-params params=${JSON.stringify(params)}`);
+    vastConfigManager.saveSearchParams(params);
+    return { success: true };
+  });
+
   ipcMain.handle("vast-validate-key", async () => {
     logger.info("IPC vast-validate-key");
     const client = getVastClient();
@@ -605,12 +623,10 @@ app.whenReady().then(() => {
     return { success: true };
   });
 
-  ipcMain.handle("vast-list-templates", async (_event, filters?: { gpuName?: string; rentable?: boolean }) => {
-    const gpuName = (filters?.gpuName ?? DEFAULT_VAST_GPU).trim();
-    const rentable = filters?.rentable ?? true;
-    logger.info(`IPC vast-list-templates gpuName=${gpuName} rentable=${rentable}`);
+  ipcMain.handle("vast-list-templates", async (_event, filters?: Record<string, unknown>) => {
+    logger.info(`IPC vast-list-templates filters=${JSON.stringify(filters ?? {})}`);
     const client = getVastClient();
-    return client.listTemplates({ gpuName, rentable });
+    return client.listTemplates(filters ?? {});
   });
 
   ipcMain.handle("vast-list-instances", async () => {
@@ -713,7 +729,8 @@ app.whenReady().then(() => {
   ipcMain.handle("vast-reconfigure-ssh", async (_event, instanceId: number) => {
     logger.info(`IPC vast-reconfigure-ssh instanceId=${instanceId}`);
     try {
-      await runVastSetupOnInstance(instanceId);
+      await refreshComfyUiEndpointOnInstance(instanceId);
+      logger.info(`ComfyUI endpoint refresh completed for instance ${instanceId}`);
       return { success: true };
     } catch (error) {
       logger.error(`IPC vast-reconfigure-ssh error for instance ${instanceId}: ${String(error)}`);

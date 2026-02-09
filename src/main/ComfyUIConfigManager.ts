@@ -21,8 +21,9 @@ export class ComfyUIConfigManager {
   }
 
   saveConfig(config: Config): void {
-    this.validateConfig(config);
-    fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), "utf-8");
+    const normalized = this.normalizeConfig(config);
+    this.validateConfig(normalized);
+    fs.writeFileSync(this.configPath, JSON.stringify(normalized, null, 2), "utf-8");
   }
 
   updateConfig(partial: Partial<Config>): Config {
@@ -72,5 +73,22 @@ export class ComfyUIConfigManager {
     if (config.civitai_api_key !== undefined && typeof config.civitai_api_key !== "string") {
       throw new Error("civitai_api_key must be a string");
     }
+    if (config.vast_api_key !== undefined && typeof config.vast_api_key !== "string") {
+      throw new Error("vast_api_key must be a string");
+    }
+  }
+
+  private normalizeConfig(config: Config): Config {
+    return {
+      ...config,
+      servers: config.servers.map((server) => ({
+        ...server,
+        url: this.normalizeServerUrl(server.url)
+      }))
+    };
+  }
+
+  private normalizeServerUrl(url: string): string {
+    return url.trim().replace(/\/+$/u, "");
   }
 }

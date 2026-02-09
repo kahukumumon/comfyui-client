@@ -14,7 +14,7 @@
   },
   "scripts": {
     "prebuild": "node scripts/clean-dist.js",
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/fix-imports.js && node scripts/copy-renderer.js && node scripts/copy-model-loader-groups.js",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && node scripts/fix-imports.js && node scripts/copy-renderer.js",
     "dev": "tsc -w -p tsconfig.json",
     "build:pack": "npm run build && electron-builder --config electron-builder.json",
     "start": "electron .",
