@@ -25,6 +25,7 @@ export class InstanceManager extends EventEmitter {
   private logger?: AppLogger;
   // インスタンスステータスを管理するマップ（APIレスポンスには含まれないため）
   private instanceStatusMap: Map<number, VastInstance["instanceStatus"]> = new Map();
+  private comfyUiAddressMap: Map<number, string> = new Map();
 
   constructor(
     client: VastAPIClient,
@@ -44,6 +45,7 @@ export class InstanceManager extends EventEmitter {
     // 管理マップからステータスを復元
     return instances.map(instance => ({
       ...instance,
+      comfyUiAddress: this.resolveComfyUiAddress(instance),
       instanceStatus: this.instanceStatusMap.get(instance.id) ?? instance.instanceStatus
     }));
   }
@@ -137,6 +139,8 @@ export class InstanceManager extends EventEmitter {
 
   async destroyInstance(instanceId: number): Promise<void> {
     await this.client.destroyInstance(instanceId);
+    this.instanceStatusMap.delete(instanceId);
+    this.comfyUiAddressMap.delete(instanceId);
     this.emit("instance-destroyed", { id: instanceId });
   }
 
@@ -385,6 +389,7 @@ export class InstanceManager extends EventEmitter {
     }
 
     instance.comfyUiAddress = `http://${publicIp}:${port8080}`;
+    this.comfyUiAddressMap.set(instance.id, instance.comfyUiAddress);
     this.logInfo(`Instance ${instance.id}: ComfyUI address set to ${instance.comfyUiAddress}`);
     return instance;
   }
@@ -414,6 +419,7 @@ export class InstanceManager extends EventEmitter {
       
       if (publicIp && port8080) {
         instance.comfyUiAddress = `http://${publicIp}:${port8080}`;
+        this.comfyUiAddressMap.set(instance.id, instance.comfyUiAddress);
         this.logInfo(`Instance ${instance.id}: ComfyUI address set to ${instance.comfyUiAddress}`);
         return instance;
       }
@@ -459,6 +465,121 @@ export class InstanceManager extends EventEmitter {
     }
   }
 
+  private async downloadUpscaledMp4Snapshot(
+    localOutputDir: string,
+    options: { includeLatest: boolean; downloadedSet?: Set<string> }
+  ): Promise<{ found: number; downloaded: number; skipped: number; latestExcluded: boolean }> {
+    const remoteOutputDir = "output";
+    const includeLatest = options.includeLatest;
+    const downloadedSet = options.downloadedSet;
+
+    const findResult = await this.execCommand(
+      "find output -type f \\( -iname '*.mp4' \\) -printf '%T@\\t%p\\n'"
+    );
+    const candidates = findResult
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const sepIndex = line.indexOf("\t");
+        if (sepIndex < 0) {
+          return null;
+        }
+        const mtimeRaw = line.slice(0, sepIndex);
+        const remotePath = line.slice(sepIndex + 1).trim();
+        const mtime = Number(mtimeRaw);
+        if (!remotePath || Number.isNaN(mtime)) {
+          return null;
+        }
+        return { remotePath, mtime };
+      })
+      .filter((item): item is { remotePath: string; mtime: number } => item !== null)
+      .sort((a, b) => a.mtime - b.mtime);
+
+    if (candidates.length === 0) {
+      return { found: 0, downloaded: 0, skipped: 0, latestExcluded: false };
+    }
+
+    const latestRemotePath = candidates[candidates.length - 1].remotePath;
+    const targets = includeLatest
+      ? candidates
+      : candidates.filter((item) => item.remotePath !== latestRemotePath);
+
+    let downloaded = 0;
+    let skipped = 0;
+    for (const target of targets) {
+      const normalizedRemotePath = path.posix.normalize(target.remotePath);
+      const relativePath = path.posix.relative(remoteOutputDir, normalizedRemotePath);
+      if (!relativePath || relativePath.startsWith("..")) {
+        skipped += 1;
+        continue;
+      }
+
+      if (downloadedSet?.has(normalizedRemotePath)) {
+        skipped += 1;
+        continue;
+      }
+
+      const localPath = path.join(localOutputDir, ...relativePath.split("/"));
+      if (fs.existsSync(localPath)) {
+        downloadedSet?.add(normalizedRemotePath);
+        skipped += 1;
+        continue;
+      }
+
+      const remoteAbsolutePath = path.posix.join("/notebooks", normalizedRemotePath);
+      await this.sshManager.downloadFile(remoteAbsolutePath, localPath);
+      downloadedSet?.add(normalizedRemotePath);
+      downloaded += 1;
+    }
+
+    return {
+      found: candidates.length,
+      downloaded,
+      skipped,
+      latestExcluded: !includeLatest && candidates.length > 0
+    };
+  }
+
+  private async monitorUpscaleOutputAndDownload(
+    localOutputDir: string,
+    upscalePromise: Promise<void>,
+    intervalMs = 5 * 60 * 1000
+  ): Promise<void> {
+    const downloadedSet = new Set<string>();
+
+    while (true) {
+      try {
+        const snapshot = await this.downloadUpscaledMp4Snapshot(localOutputDir, {
+          includeLatest: false,
+          downloadedSet
+        });
+        this.logInfo(
+          `[upscale-monitor] snapshot: found=${snapshot.found}, downloaded=${snapshot.downloaded}, skipped=${snapshot.skipped}, latestExcluded=${snapshot.latestExcluded}`
+        );
+      } catch (error) {
+        this.logWarn(`[upscale-monitor] periodic download failed: ${String(error)}`);
+      }
+
+      const marker = await Promise.race([
+        upscalePromise.then(() => "done").catch(() => "done"),
+        this.sleep(intervalMs).then(() => "tick")
+      ]);
+
+      if (marker === "done") {
+        break;
+      }
+    }
+
+    const finalSnapshot = await this.downloadUpscaledMp4Snapshot(localOutputDir, {
+      includeLatest: true,
+      downloadedSet
+    });
+    this.logInfo(
+      `[upscale-monitor] final snapshot: found=${finalSnapshot.found}, downloaded=${finalSnapshot.downloaded}, skipped=${finalSnapshot.skipped}, latestExcluded=${finalSnapshot.latestExcluded}`
+    );
+  }
+
   async downloadOutputFiles(localOutputDir: string): Promise<void> {
     this.logInfo(`Downloading output files from /notebooks/output to ${localOutputDir}`);
     try {
@@ -466,6 +587,65 @@ export class InstanceManager extends EventEmitter {
       this.logInfo(`Output files downloaded successfully to ${localOutputDir}`);
     } catch (error) {
       this.logWarn(`Output download failed: ${String(error)}`);
+      throw error;
+    }
+  }
+
+  async downloadMissingBeforeUpscaleMp4Files(
+    localOutputDir: string,
+    options: { remoteOutputDir?: string; localScopeDir?: string } = {}
+  ): Promise<{ found: number; downloaded: number; skipped: number }> {
+    const remoteOutputDir = (options.remoteOutputDir ?? "wan22/Output").trim() || "wan22/Output";
+    const localScopeDir = (options.localScopeDir ?? "").trim();
+    const localBeforeUpscaleBaseDir = path.join(localOutputDir, "before_upscale");
+    const localBeforeUpscaleDir = localScopeDir
+      ? path.join(localBeforeUpscaleBaseDir, localScopeDir)
+      : localBeforeUpscaleBaseDir;
+    this.logInfo(`Syncing before-upscale mp4 files from /notebooks/${remoteOutputDir} to ${localBeforeUpscaleDir}`);
+
+    try {
+      const escapedRemoteOutputDir = remoteOutputDir.replace(/'/g, "'\"'\"'");
+      const findResult = await this.execCommand(
+        `find '${escapedRemoteOutputDir}' -type f -path '${escapedRemoteOutputDir}/*/*.mp4' -print0`
+      );
+      const remotePaths = findResult
+        .split("\0")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+
+      if (remotePaths.length === 0) {
+        this.logInfo(`No before-upscale mp4 files found in /notebooks/${remoteOutputDir}`);
+        return { found: 0, downloaded: 0, skipped: 0 };
+      }
+
+      let downloaded = 0;
+      let skipped = 0;
+      for (const remotePath of remotePaths) {
+        const normalizedRemotePath = path.posix.normalize(remotePath);
+        const relativePath = path.posix.relative(remoteOutputDir, normalizedRemotePath);
+        if (!relativePath || relativePath.startsWith("..")) {
+          this.logWarn(`Skip invalid before-upscale path: ${remotePath}`);
+          skipped += 1;
+          continue;
+        }
+
+        const localPath = path.join(localBeforeUpscaleDir, ...relativePath.split("/"));
+        if (fs.existsSync(localPath)) {
+          skipped += 1;
+          continue;
+        }
+
+        const remoteAbsolutePath = path.posix.join("/notebooks", normalizedRemotePath);
+        await this.sshManager.downloadFile(remoteAbsolutePath, localPath);
+        downloaded += 1;
+      }
+
+      this.logInfo(
+        `Before-upscale mp4 sync completed (found=${remotePaths.length}, downloaded=${downloaded}, skipped=${skipped})`
+      );
+      return { found: remotePaths.length, downloaded, skipped };
+    } catch (error) {
+      this.logWarn(`Before-upscale mp4 sync failed: ${String(error)}`);
       throw error;
     }
   }
@@ -482,8 +662,12 @@ export class InstanceManager extends EventEmitter {
       await this.sshManager.connect(sshConfig);
       this.logInfo(`[${instanceId}] Connected successfully`);
 
-      // upscaleスクリプト実行
-      await this.runUpscaleScript();
+      // upscaleスクリプト実行 + 実行中の5分間隔ダウンロード（最新ファイルは除外）
+      const upscalePromise = this.runUpscaleScript();
+      if (localOutputDir) {
+        await this.monitorUpscaleOutputAndDownload(localOutputDir, upscalePromise);
+      }
+      await upscalePromise;
 
       // ファイルダウンロード
       if (localOutputDir) {
@@ -506,6 +690,10 @@ export class InstanceManager extends EventEmitter {
 
   async execCommand(command: string): Promise<string> {
     return this.sshManager.execCommand(this.withNotebooksDir(command));
+  }
+
+  async connect(sshConfig: { host: string; port: number; username: string; privateKey: string }): Promise<void> {
+    await this.sshManager.connect(sshConfig);
   }
 
   async uploadFile(localPath: string, remotePath: string): Promise<void> {
@@ -622,5 +810,18 @@ export class InstanceManager extends EventEmitter {
       }
     }
     return results;
+  }
+
+  private resolveComfyUiAddress(instance: VastInstance): string | undefined {
+    const publicIp = instance.public_ip;
+    const port8080 = instance.ports?.["8080/tcp"]?.[0]?.HostPort;
+
+    if (publicIp && port8080) {
+      const address = `http://${publicIp}:${port8080}`;
+      this.comfyUiAddressMap.set(instance.id, address);
+      return address;
+    }
+
+    return instance.comfyUiAddress ?? this.comfyUiAddressMap.get(instance.id);
   }
 }

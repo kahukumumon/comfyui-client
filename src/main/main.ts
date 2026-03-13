@@ -89,6 +89,7 @@ let instanceManager: InstanceManager | null = null;
 let costTracker: CostTracker | null = null;
 let autoIntegration: AutoWorkflowIntegration | null = null;
 let instancesInitialized = false;
+const beforeUpscaleSyncQueue = new Map<string, Promise<void>>();
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -176,6 +177,22 @@ function getAutoIntegration(): AutoWorkflowIntegration {
     autoIntegration.register();
   }
   return autoIntegration;
+}
+
+function enqueueBeforeUpscaleSync(serverId: string, task: () => Promise<void>): Promise<void> {
+  const previous = beforeUpscaleSyncQueue.get(serverId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {
+      // 前タスク失敗時でもキュー継続
+    })
+    .then(task)
+    .finally(() => {
+      if (beforeUpscaleSyncQueue.get(serverId) === next) {
+        beforeUpscaleSyncQueue.delete(serverId);
+      }
+    });
+  beforeUpscaleSyncQueue.set(serverId, next);
+  return next;
 }
 
 function loadLoraOptions(): string[] {
@@ -412,62 +429,85 @@ async function monitorAndExecuteUpscale(config: Config): Promise<void> {
     logger.info("Executing upscale.sh script...");
     logger.info(`Found ${instances.length} instances, checking for running instances with SSH config...`);
 
-    let processedCount = 0;
-    for (const instance of instances) {
-      const host = instance.ssh_host;
-      const port = instance.ssh_port;
-
-      if (!host || !port) {
-        logger.debug(`[${instance.id}] Skipping: missing SSH config (host=${host}, port=${port}, status=${instance.status})`);
-        continue;
+    const upscaleTargets = instances.filter((instance) => {
+      const hasSsh = Boolean(instance.ssh_host && instance.ssh_port);
+      if (!hasSsh) {
+        logger.debug(
+          `[${instance.id}] Skipping: missing SSH config (host=${instance.ssh_host}, port=${instance.ssh_port}, status=${instance.status})`
+        );
       }
+      return hasSsh;
+    });
 
-      logger.info(`[${instance.id}] Processing instance: status=${instance.status}, host=${host}:${port}`);
+    const vastConfig = vastConfigManager.getConfig();
+    if (!vastConfig.sshPrivateKeyPath) {
+      throw new Error("SSH private key path is not configured");
+    }
+    const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
 
-      try {
-        const vastConfig = vastConfigManager.getConfig();
-        const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath!, "utf-8");
+    logger.info(`Starting parallel upscale workflow for ${upscaleTargets.length} instances...`);
 
-        if (!instanceManager) {
-          throw new Error("InstanceManager not initialized");
+    const results = await Promise.all(
+      upscaleTargets.map(async (instance) => {
+        const host = instance.ssh_host!;
+        const port = instance.ssh_port!;
+        const serverId = `vast-${instance.id}`;
+
+        logger.info(`[${instance.id}] Processing instance: status=${instance.status}, host=${host}:${port}`);
+
+        let success = false;
+        try {
+          // 並列実行時のSSH競合を避けるため、ワークフローごとに専用Managerを使う
+          const workflowManager = new InstanceManager(getVastClient(), new SSHManager(logger), {}, logger);
+          await workflowManager.connectAndRunUpscaleWorkflow(
+            instance.id,
+            {
+              host,
+              port,
+              username: "root",
+              privateKey
+            },
+            config.output_dir
+          );
+          success = true;
+        } catch (error) {
+          logger.error(`[${instance.id}] Error during upscale/download: ${String(error)}`);
+        } finally {
+          try {
+            logger.info(`[${instance.id}] Destroying instance immediately after workflow completion...`);
+            await manager.destroyInstance(instance.id);
+            coordinator.removeServer(serverId);
+            logger.info(`[${instance.id}] Destroyed instance (${serverId})`);
+          } catch (destroyError) {
+            logger.error(`[${instance.id}] Failed to destroy instance: ${String(destroyError)}`);
+          }
         }
 
-        await instanceManager.connectAndRunUpscaleWorkflow(
-          instance.id,
-          {
-            host,
-            port,
-            username: "root",
-            privateKey
-          },
-          config.output_dir
-        );
-        processedCount++;
-      } catch (error) {
-        logger.error(`[${instance.id}] Error during upscale/download: ${String(error)}`);
-      }
-    }
+        return { instanceId: instance.id, success };
+      })
+    );
 
-    logger.info(`Upscale workflow completed successfully (processed ${processedCount}/${instances.length} instances)`);
+    const processedCount = results.filter((r) => r.success).length;
 
-    // 全インスタンスを削除
-    logger.info("Destroying all instances...");
+    logger.info(`Upscale workflow completed successfully (processed ${processedCount}/${upscaleTargets.length} instances)`);
+
+    // 最終クリーンアップ（通常は0件）
+    logger.info("Running final cleanup for any remaining instances...");
     const instancesToDestroy = await manager.listInstances();
     let destroyedCount = 0;
     for (const instance of instancesToDestroy) {
       try {
-        logger.info(`Destroying instance ${instance.id}...`);
+        logger.info(`Final cleanup: destroying instance ${instance.id}...`);
         await manager.destroyInstance(instance.id);
-        // coordinatorからサーバーを削除
         const serverId = `vast-${instance.id}`;
         coordinator.removeServer(serverId);
-        logger.info(`Destroyed instance ${instance.id} (${serverId})`);
+        logger.info(`Final cleanup destroyed instance ${instance.id} (${serverId})`);
         destroyedCount++;
       } catch (error) {
-        logger.error(`Failed to destroy instance ${instance.id}: ${String(error)}`);
+        logger.error(`Final cleanup failed to destroy instance ${instance.id}: ${String(error)}`);
       }
     }
-    logger.info(`Destroyed ${destroyedCount}/${instancesToDestroy.length} instances`);
+    logger.info(`Final cleanup destroyed ${destroyedCount}/${instancesToDestroy.length} instances`);
   } catch (error) {
     logger.error(`Error in upscale workflow: ${String(error)}`);
     throw error;
@@ -479,6 +519,60 @@ async function monitorAndExecuteUpscale(config: Config): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  coordinator.setTaskIssuedHook(async ({ serverId, promptId }) => {
+    if (!serverId.startsWith("vast-")) {
+      return;
+    }
+
+    await enqueueBeforeUpscaleSync(serverId, async () => {
+      const config = configManager.loadConfig();
+      if (!config.output_dir) {
+        return;
+      }
+
+      const instanceId = Number(serverId.replace("vast-", ""));
+      if (!Number.isFinite(instanceId)) {
+        logger.warn(`[${serverId}] Invalid serverId for before-upscale sync`);
+        return;
+      }
+
+      const manager = getInstanceManager();
+      const instance = await manager.waitForInstanceReady(instanceId, 60_000);
+      if (!instance.ssh_host || !instance.ssh_port) {
+        logger.warn(`[${serverId}] Missing SSH info, skipping before-upscale sync`);
+        return;
+      }
+
+      const vastConfig = vastConfigManager.getConfig();
+      if (!vastConfig.sshPrivateKeyPath || !fs.existsSync(vastConfig.sshPrivateKeyPath)) {
+        logger.warn(`[${serverId}] SSH private key missing, skipping before-upscale sync`);
+        return;
+      }
+
+      const privateKey = fs.readFileSync(vastConfig.sshPrivateKeyPath, "utf-8");
+      const syncManager = new InstanceManager(getVastClient(), new SSHManager(logger), {}, logger);
+      try {
+        await syncManager.connect({
+          host: instance.ssh_host,
+          port: instance.ssh_port,
+          username: "root",
+          privateKey
+        });
+        const result = await syncManager.downloadMissingBeforeUpscaleMp4Files(config.output_dir, {
+          remoteOutputDir: "wan22/Output",
+          localScopeDir: serverId
+        });
+        logger.info(
+          `[${serverId}] before-upscale sync completed after prompt ${promptId} (found=${result.found}, downloaded=${result.downloaded}, skipped=${result.skipped})`
+        );
+      } catch (error) {
+        logger.warn(`[${serverId}] before-upscale sync failed after prompt ${promptId}: ${String(error)}`);
+      } finally {
+        syncManager.disconnect();
+      }
+    });
+  });
+
   createWindow();
 
   // アプリ起動時のVast.aiインスタンス初期化はrenderer側のrefresh()からIPC経由で行う

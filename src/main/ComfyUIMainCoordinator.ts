@@ -11,6 +11,11 @@ import { Config, ExtraPngInfo, QueueStatus, VastInstance } from "../shared/types
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+type TaskIssuedPayload = {
+  serverId: string;
+  promptId: string;
+};
+
 export class ComfyUIMainCoordinator extends EventEmitter {
   private configManager: ComfyUIConfigManager;
   private logger: AppLogger;
@@ -23,6 +28,7 @@ export class ComfyUIMainCoordinator extends EventEmitter {
   private vastInstanceId: number | null = null;
   private instanceManager: any = null; // InstanceManager (circular dependency workaround)
   private processingCompleted = false; // 画像処理完了フラグ
+  private onTaskIssued: ((payload: TaskIssuedPayload) => Promise<void>) | null = null;
 
   constructor(configManager: ComfyUIConfigManager, logger: AppLogger) {
     super();
@@ -153,6 +159,10 @@ export class ComfyUIMainCoordinator extends EventEmitter {
     this.logger.info("Stopped workers");
   }
 
+  setTaskIssuedHook(handler: ((payload: TaskIssuedPayload) => Promise<void>) | null): void {
+    this.onTaskIssued = handler;
+  }
+
   private async runLoop(config: Config): Promise<void> {
     let loopCount = 0;
 
@@ -227,6 +237,13 @@ export class ComfyUIMainCoordinator extends EventEmitter {
           `[${worker.serverId}] タスク発行成功 (画像: ${imageIndex + 1}/${totalImages}, ` +
           `ループ: ${successCount + 1}/${config.loop}, プロンプトID: ${promptId})`
         );
+        if (this.onTaskIssued) {
+          void this.onTaskIssued({ serverId: worker.serverId, promptId }).catch((hookError) => {
+            this.logger.warn(
+              `[${worker.serverId}] task-issued hook failed (promptId=${promptId}): ${String(hookError)}`
+            );
+          });
+        }
         successCount += 1;
         this.emitStatus(config);
       } catch (error) {
